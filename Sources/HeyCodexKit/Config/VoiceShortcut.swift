@@ -1,7 +1,8 @@
+import CoreGraphics
 import Foundation
 
 /// The dedicated global shortcut posted after a wake activation. The default is
-/// Control-Option-V, chosen specifically so Hey Codex never
+/// Control-Option-Shift-V, chosen specifically so Hey Codex never
 /// commandeers normal copy/paste. Configure the same chord in ChatGPT desktop's
 /// Voice shortcut setting.
 public struct VoiceShortcut: Codable, Equatable, Sendable {
@@ -10,14 +11,26 @@ public struct VoiceShortcut: Codable, Equatable, Sendable {
     public var option: Bool
     public var command: Bool
 
-    public init(key: String = "v", control: Bool = true, option: Bool = true, command: Bool = false) {
+    public init(key: String = "v", control: Bool = true, option: Bool = true, command: Bool = false, shift: Bool = false) {
         self.key = Self.normalizedKey(key) ?? "v"
         self.control = control
         self.option = option
         self.command = command
+        self.shift = shift
     }
 
-    public static let `default` = VoiceShortcut()
+    public var shift: Bool
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        key = try values.decode(String.self, forKey: .key)
+        control = try values.decode(Bool.self, forKey: .control)
+        option = try values.decode(Bool.self, forKey: .option)
+        command = try values.decode(Bool.self, forKey: .command)
+        shift = try values.decodeIfPresent(Bool.self, forKey: .shift) ?? false
+    }
+
+    public static let `default` = VoiceShortcut(shift: true)
 
     public static func normalizedKey(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -34,12 +47,12 @@ public struct VoiceShortcut: Codable, Equatable, Sendable {
     }
 
     public var displayString: String {
-        let prefix = (control ? "⌃" : "") + (option ? "⌥" : "") + (command ? "⌘" : "")
+        let prefix = (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "")
         return prefix + key.uppercased()
     }
 
     public var isUsable: Bool {
-        virtualKeyCode != nil && (control || option || command)
+        virtualKeyCode != nil && (control || option || command || shift)
     }
 
     private static let keyCodes: [String: UInt16] = [
@@ -51,4 +64,35 @@ public struct VoiceShortcut: Codable, Equatable, Sendable {
         "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44,
         "n": 45, "m": 46, ".": 47, "`": 50
     ]
+}
+
+extension VoiceShortcut {
+    struct KeyStep {
+        let code: CGKeyCode
+        let pressed: Bool
+        let flags: CGEventFlags
+    }
+
+    var keySequence: [KeyStep]? {
+        guard isUsable, let code = virtualKeyCode else { return nil }
+        let modifiers: [(CGKeyCode, CGEventFlags)] = [
+            control ? (59, .maskControl) : nil,
+            option ? (58, .maskAlternate) : nil,
+            shift ? (56, .maskShift) : nil,
+            command ? (55, .maskCommand) : nil
+        ].compactMap { $0 }
+        var flags: CGEventFlags = []
+        var steps: [KeyStep] = []
+        for (key, flag) in modifiers {
+            flags.insert(flag)
+            steps.append(KeyStep(code: key, pressed: true, flags: flags))
+        }
+        steps.append(KeyStep(code: code, pressed: true, flags: flags))
+        steps.append(KeyStep(code: code, pressed: false, flags: flags))
+        for (key, flag) in modifiers.reversed() {
+            flags.remove(flag)
+            steps.append(KeyStep(code: key, pressed: false, flags: flags))
+        }
+        return steps
+    }
 }

@@ -6,7 +6,7 @@
 
 **Say "Hey Codex." ChatGPT Voice opens. Keep your hands where they are.**
 
-[![Release](https://img.shields.io/github/v/release/cyburke/hey-codex?label=release&style=flat-square)](https://github.com/cyburke/hey-codex/releases/latest)
+[![Release](https://img.shields.io/github/v/release/minostauros/hey-codex?label=release&style=flat-square)](https://github.com/minostauros/hey-codex/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 
 </div>
@@ -19,21 +19,19 @@ Nothing you say is recorded. Nothing leaves your Mac. No account, no signup.
 
 ChatGPT's desktop app has to be installed, but it does not have to be running or in front. If it is closed, Hey Codex opens it in the background for you. Not having to go find the window is the point.
 
-## Install
+## Personal edition
 
-```bash
-brew install --cask cyburke/tap/hey-codex
-```
+Fork of [cyburke/hey-codex](https://github.com/cyburke/hey-codex). Download the Apple Silicon build from [Releases](https://github.com/minostauros/hey-codex/releases/latest), unzip it, and move the app to Applications. You can also build it locally using the commands below.
 
-Requires macOS 14.4 or later. Open it from Applications. No Homebrew? [Install it first](https://brew.sh), or [build it yourself](#build-it-yourself).
+In ChatGPT Settings → Voice, assign **Control–Option–Shift–V** to **Voice chat hotkey**. Each accepted wake sends the configured shortcut once. ChatGPT chooses the conversation. The helper does not create a separate empty chat.
 
-To remove it, `brew uninstall --zap --cask hey-codex`, which also clears your settings and enrolled phrase from `~/Library/Application Support/HeyCodex`.
+Choose **Test Wake Phrase Without Starting Voice** in the menu to count detections. Choose **Finish Wake Phrase Test** to resume voice activation. **Test ChatGPT Voice Shortcut** tests the other half and reports when the floating panel could not be confirmed.
 
 ## Setup
 
 It needs two permissions: Microphone, so it can hear you, and Accessibility, so it can press the hotkey. Grant Accessibility and the app restarts itself to pick it up.
 
-The hotkey it presses is ChatGPT's own Voice shortcut, `⌃⌥V` by default, and nothing in ChatGPT needs changing.
+The shortcut in Hey Codex settings must match the one configured in ChatGPT.
 
 Everything else lives in the menu bar icon: change your phrase, adjust sensitivity, or reopen setup from **Setup & Diagnostics**.
 
@@ -59,7 +57,7 @@ There is one network request in the whole app: once a day it asks GitHub whether
 
 ## Known limits
 
-- Not notarized: this is free software with no paid Apple Developer account behind it. Homebrew clears the quarantine flag during install. A zip from the releases page will be blocked until you approve it in System Settings.
+- Not notarized: this is free software with no paid Apple Developer account behind it. A zip from the releases page will be blocked until you approve it in System Settings.
 - Updates are not automatic. Hey Codex tells you when a release exists and you install it.
 - Upgrading can re-prompt for Microphone and Accessibility.
 - It is a wake-word tool, so it will occasionally miss you or trip on something that sounds close. Sensitivity is adjustable.
@@ -69,7 +67,7 @@ There is one network request in the whole app: once a day it asks GitHub whether
 Needs macOS 14.4 or later and Swift 6.
 
 ```bash
-git clone https://github.com/cyburke/hey-codex.git
+git clone https://github.com/minostauros/hey-codex.git
 cd hey-codex
 ./scripts/fetch-sherpa.sh
 ./scripts/fetch-models.sh
@@ -81,7 +79,7 @@ The bundle lands in `dist/HeyCodex.app`. [CONTRIBUTING.md](CONTRIBUTING.md) has 
 
 ## Something broken?
 
-[Open an issue.](https://github.com/cyburke/hey-codex/issues/new/choose) Please skip recordings and transcripts unless you are happy for them to be public.
+[Open an issue.](https://github.com/minostauros/hey-codex/issues/new/choose) Please skip recordings and transcripts unless you are happy for them to be public.
 
 ## Credit
 

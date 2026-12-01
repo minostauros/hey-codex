@@ -39,10 +39,10 @@ final class EnrollmentDiagnosticsTests: XCTestCase {
 
     func test_recordWritesWithTheMarkerFilePresent() throws {
         try withScratchBase { dir in
-            try FileManager.default.createDirectory(at: dir.appendingPathComponent("HeyCodex"),
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent("HeyCodex-Mino"),
                                                     withIntermediateDirectories: true)
             FileManager.default.createFile(
-                atPath: dir.appendingPathComponent("HeyCodex/keep-enrollment-audio").path, contents: nil)
+                atPath: dir.appendingPathComponent("HeyCodex-Mino/keep-enrollment-audio").path, contents: nil)
             XCTAssertTrue(EnrollmentDiagnostics.keepsAudio)
 
             EnrollmentDiagnostics.record(phrase: "hey codex", tokens: "▁HE Y ▁CO DE X",
@@ -65,7 +65,7 @@ final class EnrollmentDiagnosticsTests: XCTestCase {
     /// since asserting the os_log side effect itself needs Console.app, not XCTest.
     func test_recordDoesNotCrashWhenTheLogPathIsUnwritable() throws {
         try withScratchBase { dir in
-            let heyCodexDir = dir.appendingPathComponent("HeyCodex")
+            let heyCodexDir = dir.appendingPathComponent("HeyCodex-Mino")
             try FileManager.default.createDirectory(at: heyCodexDir, withIntermediateDirectories: true)
             FileManager.default.createFile(
                 atPath: heyCodexDir.appendingPathComponent("keep-enrollment-audio").path, contents: nil)

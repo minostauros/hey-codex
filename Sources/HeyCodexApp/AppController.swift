@@ -232,7 +232,7 @@ final class AppController {
             + " loginItem=\(LoginItem.isEnabled)\n"
         let url = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("HeyCodex/permissions-debug.txt")
+            .appendingPathComponent("HeyCodex-Mino/permissions-debug.txt")
         if let handle = try? FileHandle(forWritingTo: url) {
             handle.seekToEndOfFile(); handle.write(Data(line.utf8)); try? handle.close()
         } else {
@@ -437,7 +437,11 @@ final class AppController {
                 let appeared = await self.waitForPanel(visible: true,
                                                        timeout: Self.panelConfirmationTimeout)
                 self.resolveLaunch(confirmed: appeared)
-                completion(result)
+                if appeared {
+                    completion(.success(()))
+                } else {
+                    completion(.failure(.shellFailed("Hotkey sent. Voice panel could not be confirmed.")))
+                }
             }
         }
     }
@@ -468,11 +472,11 @@ final class AppController {
         }
     }
 
-    func updateShortcut(key: String, control: Bool, option: Bool, command: Bool) throws {
+    func updateShortcut(key: String, control: Bool, option: Bool, command: Bool, shift: Bool) throws {
         guard let normalized = VoiceShortcut.normalizedKey(key) else {
             throw ValidationError("Pick one printable key, like V, ; or /.")
         }
-        let shortcut = VoiceShortcut(key: normalized, control: control, option: option, command: command)
+        let shortcut = VoiceShortcut(key: normalized, control: control, option: option, command: command, shift: shift)
         guard shortcut.isUsable else { throw ValidationError("A hotkey needs at least one modifier plus a key.") }
         var updated = settings
         updated.voiceShortcut = shortcut
@@ -601,7 +605,18 @@ final class AppController {
         settings = updated
     }
 
+    private(set) var wakeTestCount: Int?
+    func toggleWakeTest() {
+        wakeTestCount = wakeTestCount == nil ? 0 : nil
+        onStatusChange?()
+    }
+
     private func sendLaunchShortcut() {
+        if let count = wakeTestCount {
+            wakeTestCount = count + 1
+            rearmVoice()
+            return
+        }
         // No running ChatGPT means no registered hot key, so the press would go
         // nowhere. Start it, then send.
         guard isChatGPTRunning else {

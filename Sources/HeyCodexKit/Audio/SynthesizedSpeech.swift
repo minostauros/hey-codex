@@ -48,7 +48,7 @@ public enum SynthesizedSpeech {
     public static var cacheDirectory: URL {
         let base = baseDirectoryOverride ?? FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("HeyCodex/negatives-cache")
+        return base.appendingPathComponent("HeyCodex-Mino/negatives-cache")
     }
 
     /// A stable (not randomized-per-process, unlike `Hashable`/`hashValue`)

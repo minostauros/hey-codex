@@ -83,10 +83,10 @@ func checkActivationLatch() -> Bool {
 func checkVoiceShortcut() -> Bool {
     run("voice.shortcutDefault") { c in
         let shortcut = VoiceShortcut.default
-        c.assertEqual(shortcut.displayString, "⌃⌥V")
+        c.assertEqual(shortcut.displayString, "⌃⌥⇧V")
         c.assertEqual(shortcut.virtualKeyCode, 9)
         c.assert(shortcut.control && shortcut.option && !shortcut.command,
-                 "release default must be Control-Option-V, never Command-V")
+                 "release default must be Control-Option-Shift-V, never Command-V")
     }
 }
 

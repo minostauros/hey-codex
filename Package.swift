@@ -31,7 +31,7 @@ let package = Package(
             // The vendored encoder headers include each other by their upstream
             // path, and they must stay out of the public header directory or Swift
             // tries to import C++ into the module.
-            cxxSettings: [.unsafeFlags(["-std=c++17", "-I", "Sources/CBpe"])]
+            cxxSettings: [.headerSearchPath("."), .unsafeFlags(["-std=c++17"])]
         ),
         .target(
             name: "HeyCodexKit",

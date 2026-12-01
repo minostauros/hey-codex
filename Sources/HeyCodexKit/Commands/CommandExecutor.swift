@@ -40,7 +40,7 @@ public struct CommandExecutor: Sendable {
                 return
             }
             let shortcut = settings.voiceShortcut
-            guard shortcut.isUsable, let keyCode = shortcut.virtualKeyCode else {
+            guard let steps = shortcut.keySequence else {
                 completion(.failure(.shellFailed("That hotkey key is not supported. Pick another one in Hey Codex settings.")))
                 return
             }
@@ -57,54 +57,17 @@ public struct CommandExecutor: Sendable {
             // own event queue and bypasses that dispatch, so the hot key handler
             // never fires. Focus is irrelevant to a Carbon hot key - the same
             // global post reaches it whether or not ChatGPT is in front.
-            func post(_ event: CGEvent) {
-                event.post(tap: .cghidEventTap)
-            }
-
-            // A shortcut is a physical key sequence, not simply a letter event
-            // with modifier bits painted onto it. Some apps (including the new
-            // Voice surface) track each modifier transition and reject the
-            // abbreviated form. Emit the complete key lifecycle in the same
-            // order a keyboard does: modifiers down, key down/up, modifiers up.
-            let modifiers: [(keyCode: CGKeyCode, flag: CGEventFlags)] = [
-                shortcut.control ? (59, .maskControl) : nil,   // left Control
-                shortcut.option ? (58, .maskAlternate) : nil,  // left Option
-                shortcut.command ? (55, .maskCommand) : nil,   // left Command
-            ].compactMap { $0 }
-            var flags: CGEventFlags = []
-            for modifier in modifiers {
-                flags.insert(modifier.flag)
-                guard let event = CGEvent(keyboardEventSource: source,
-                                          virtualKey: modifier.keyCode,
-                                          keyDown: true) else {
-                    completion(.failure(.shellFailed("macOS would not let Hey Codex build the keystroke. Try again in a moment.")))
+            var events: [CGEvent] = []
+            for step in steps {
+                guard let event = CGEvent(keyboardEventSource: source, virtualKey: step.code, keyDown: step.pressed) else {
+                    completion(.failure(.shellFailed("macOS could not build the complete voice shortcut.")))
                     return
                 }
-                event.flags = flags
-                post(event)
+                event.flags = step.flags
+                events.append(event)
             }
-            guard let down = CGEvent(keyboardEventSource: source,
-                                     virtualKey: CGKeyCode(keyCode), keyDown: true),
-                  let up = CGEvent(keyboardEventSource: source,
-                                   virtualKey: CGKeyCode(keyCode), keyDown: false) else {
-                completion(.failure(.shellFailed("macOS would not let Hey Codex build the keystroke. Try again in a moment.")))
-                return
-            }
-            down.flags = flags
-            up.flags = flags
-            post(down)
-            post(up)
-            for modifier in modifiers.reversed() {
-                flags.remove(modifier.flag)
-                guard let event = CGEvent(keyboardEventSource: source,
-                                          virtualKey: modifier.keyCode,
-                                          keyDown: false) else {
-                    completion(.failure(.shellFailed("macOS would not let Hey Codex finish the keystroke. Try again in a moment.")))
-                    return
-                }
-                event.flags = flags
-                post(event)
-            }
+            // Allocate the whole chord before posting any modifier-down event.
+            for event in events { event.post(tap: .cghidEventTap) }
             completion(.success(()))
         }
     }

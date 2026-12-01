@@ -20,7 +20,7 @@ public enum EnrollmentDiagnostics {
     public static var fileURL: URL {
         let base = baseDirectoryOverride ?? FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("HeyCodex/enrollment.log")
+        return base.appendingPathComponent("HeyCodex-Mino/enrollment.log")
     }
 
     /// Only exists when the marker file below is present. Enrollment audio is

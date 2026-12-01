@@ -38,16 +38,16 @@ echo
 echo "Built $ZIP  ($SIZE)"
 echo "sha256: $SHA"
 echo
-echo "-------- Casks/hey-codex.rb (commit this to cyburke/homebrew-tap) --------"
+echo "-------- Casks/hey-codex.rb (commit this to minostauros/homebrew-tap) --------"
 cat <<CASK
 cask "hey-codex" do
   version "$VERSION"
   sha256 "$SHA"
 
-  url "https://github.com/cyburke/hey-codex/releases/download/v#{version}/HeyCodex-#{version}.zip"
+  url "https://github.com/minostauros/hey-codex/releases/download/v#{version}/HeyCodex-#{version}.zip"
   name "Hey Codex"
   desc "Menu-bar wake word that opens ChatGPT Voice"
-  homepage "https://github.com/cyburke/hey-codex"
+  homepage "https://github.com/minostauros/hey-codex"
 
   depends_on macos: :sonoma
 
@@ -68,11 +68,11 @@ cask "hey-codex" do
     Accessibility is what lets it press the ChatGPT Voice hotkey.
   EOS
 
-  uninstall quit: "com.heycodex.app"
+  uninstall quit: "com.minostauros.heycodex"
 
   zap trash: [
-    "~/Library/Application Support/HeyCodex",
-    "~/Library/Preferences/com.heycodex.app.plist",
+    "~/Library/Application Support/HeyCodex-Mino",
+    "~/Library/Preferences/com.minostauros.heycodex.plist",
   ]
 end
 CASK
@@ -80,5 +80,5 @@ echo "-------------------------------------------------------------------------"
 echo
 echo "Next:"
 echo "  1. gh release create v$VERSION $ZIP --title \"Hey Codex $VERSION\" --notes-file <notes>"
-echo "  2. Commit the cask above to github.com/cyburke/homebrew-tap as Casks/hey-codex.rb"
-echo "  3. Verify: brew install --cask cyburke/tap/hey-codex"
+echo "  2. Commit the cask above to github.com/minostauros/homebrew-tap as Casks/hey-codex.rb"
+echo "  3. Verify: brew install --cask minostauros/tap/hey-codex"

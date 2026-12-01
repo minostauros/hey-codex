@@ -89,7 +89,7 @@ ENTITLEMENTS="$ROOT/scripts/entitlements.plist"
 # upgrade, with the row still visible and switched on in System Settings. That
 # cost a full afternoon to diagnose once.
 #
-# Signing with a self-signed certificate produces `identifier "com.heycodex.app"
+# Signing with a self-signed certificate produces `identifier "com.minostauros.heycodex"
 # and certificate root = H"..."`, which names the bundle and the certificate and
 # contains no hash of the binary, so grants survive rebuilds. The certificate does
 # not need to be trusted by Gatekeeper for this: the app is unnotarized either way

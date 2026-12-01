@@ -50,9 +50,9 @@ public enum UpdateStatus: Equatable, Sendable {
 
 public enum UpdateCheck {
     public static let releasesAPI = URL(string:
-        "https://api.github.com/repos/cyburke/hey-codex/releases/latest")!
+        "https://api.github.com/repos/minostauros/hey-codex/releases/latest")!
     public static let releasesPage = URL(string:
-        "https://github.com/cyburke/hey-codex/releases/latest")!
+        "https://github.com/minostauros/hey-codex/releases/latest")!
 
     /// Decide what a fetched tag means for the running build.
     public static func status(currentVersion: String,

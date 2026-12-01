@@ -45,7 +45,7 @@ body:
     attributes:
       label: Voice hotkey configured in BOTH apps
       description: The chord set in ChatGPT and in Hey Codex Settings. They must match.
-      placeholder: "Control-Option-V"
+      placeholder: "Control-Option-Shift-V"
   - type: markdown
     attributes:
       value: |
@@ -56,9 +56,9 @@ body:
 
         Turning it on also saves your enrollment recordings locally, so only do this if you are fine sending those along:
 
-        1. Create an empty file at `~/Library/Application Support/HeyCodex/keep-enrollment-audio` (any text editor, or `touch` in Terminal).
+        1. Create an empty file at `~/Library/Application Support/HeyCodex-Mino/keep-enrollment-audio` (any text editor, or `touch` in Terminal).
         2. Reproduce the problem: re-run enrollment, or say the wake phrase a few times.
-        3. Attach `~/Library/Application Support/HeyCodex/enrollment.log` below.
+        3. Attach `~/Library/Application Support/HeyCodex-Mino/enrollment.log` below.
         4. Delete the `keep-enrollment-audio` marker file afterwards so diagnostics go back to off.
   - type: textarea
     id: diagnostics

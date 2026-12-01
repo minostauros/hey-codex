@@ -11,7 +11,7 @@ public final class SettingsStore {
         let fm = FileManager.default
         let dir = fm
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("HeyCodex", isDirectory: true)
+            .appendingPathComponent("HeyCodex-Mino", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let destination = dir.appendingPathComponent("settings.json")
         // Copy, never move, legacy data so an existing upstream install remains

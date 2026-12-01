@@ -135,10 +135,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func buildReadyMenu() {
         // Always name the phrase. "Listening locally" told the user nothing
         // about what to actually say.
-        let title = controller.isListening && controller.isArmed
+        let title = controller.status == .listening
             ? "Listening for “\(controller.settings.wakePhrase)”"
             : controller.status.menuText
-        let state = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let displayTitle = controller.wakeTestCount.map { "Wake test · detections: \($0)" } ?? title
+        let state = NSMenuItem(title: displayTitle, action: nil, keyEquivalent: "")
         state.isEnabled = false
         menu.addItem(state)
         if let update = controller.availableUpdate {
@@ -167,6 +168,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             addNote("Worth doing once, so you know the hotkey lines up.")
         } else {
             menu.addItem(item("Test ChatGPT Voice Shortcut", #selector(testVoiceShortcut)))
+        }
+        if controller.isListening && controller.isArmed {
+            let testTitle = controller.wakeTestCount == nil ? "Test Wake Phrase Without Starting Voice" : "Finish Wake Phrase Test"
+            menu.addItem(item(testTitle, #selector(toggleWakeTest)))
         }
         let phraseTitle = controller.hasEnrolledWakePhrase
             ? "Wake Phrase: “\(controller.settings.wakePhrase)”…"
@@ -309,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func rearmVoice() { controller.rearmVoice() }
     @objc private func endVoiceSession() { controller.endVoiceSession() }
+    @objc private func toggleWakeTest() { controller.toggleWakeTest() }
     @objc private func testVoiceShortcut() { controller.testVoiceShortcut() }
     @objc private func quit() { NSApplication.shared.terminate(nil) }
 
@@ -344,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func reportIssue() {
-        NSWorkspace.shared.open(URL(string: "https://github.com/cyburke/hey-codex/issues")!)
+        NSWorkspace.shared.open(URL(string: "https://github.com/minostauros/hey-codex/issues")!)
     }
 
     @objc private func showAbout() {
@@ -367,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "View on GitHub")
         if alert.runModal() == .alertSecondButtonReturn {
-            NSWorkspace.shared.open(URL(string: "https://github.com/cyburke/hey-codex")!)
+            NSWorkspace.shared.open(URL(string: "https://github.com/minostauros/hey-codex")!)
         }
     }
 

@@ -55,6 +55,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     private let hotkeyStack = NSStackView()
     private let control = NSButton(checkboxWithTitle: "Control", target: nil, action: nil)
     private let option = NSButton(checkboxWithTitle: "Option", target: nil, action: nil)
+    private let shift = NSButton(checkboxWithTitle: "Shift", target: nil, action: nil)
     private let command = NSButton(checkboxWithTitle: "Command", target: nil, action: nil)
     private let keyField = NSTextField(string: "V")
 
@@ -141,7 +142,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         hotkeyStack.orientation = .horizontal
         hotkeyStack.spacing = 10
         hotkeyStack.alignment = .centerY
-        for view in [control, option, command, keyLabel, keyField] {
+        for view in [control, option, shift, command, keyLabel, keyField] {
             hotkeyStack.addArrangedSubview(view)
         }
         root.addArrangedSubview(hotkeyStack)
@@ -450,6 +451,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         let shortcut = controller.settings.voiceShortcut
         control.state = shortcut.control ? .on : .off
         option.state = shortcut.option ? .on : .off
+        shift.state = shortcut.shift ? .on : .off
         command.state = shortcut.command ? .on : .off
         keyField.stringValue = shortcut.key.uppercased()
     }
@@ -461,7 +463,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
             try controller.updateShortcut(key: keyField.stringValue,
                                          control: control.state == .on,
                                          option: option.state == .on,
-                                         command: command.state == .on)
+                                         command: command.state == .on, shift: shift.state == .on)
         } catch {
             heading.stringValue = "That hotkey will not work"
             body.stringValue = error.localizedDescription

@@ -7,6 +7,7 @@ final class SettingsWindowController: NSWindowController {
     private let shortcutKey = NSTextField(string: "v")
     private let control = NSButton(checkboxWithTitle: "Control", target: nil, action: nil)
     private let option = NSButton(checkboxWithTitle: "Option", target: nil, action: nil)
+    private let shift = NSButton(checkboxWithTitle: "Shift", target: nil, action: nil)
     private let command = NSButton(checkboxWithTitle: "Command", target: nil, action: nil)
     private let sensitivity = NSPopUpButton(frame: .zero, pullsDown: false)
     private let autoUpdates = NSButton(checkboxWithTitle: "Check for updates automatically",
@@ -89,7 +90,7 @@ final class SettingsWindowController: NSWindowController {
         // Modifiers and the key live on separate rows. Inline, the "Command"
         // checkbox sat flush against the "Key" field label and the row read as
         // "Command Key" - a misparse this window can least afford.
-        let modifiers = NSStackView(views: [control, option, command])
+        let modifiers = NSStackView(views: [control, option, shift, command])
         modifiers.orientation = .horizontal
         modifiers.spacing = 14
         root.addArrangedSubview(modifiers)
@@ -143,6 +144,7 @@ final class SettingsWindowController: NSWindowController {
         shortcutKey.stringValue = shortcut.key.uppercased()
         control.state = shortcut.control ? .on : .off
         option.state = shortcut.option ? .on : .off
+        shift.state = shortcut.shift ? .on : .off
         command.state = shortcut.command ? .on : .off
         sensitivity.selectItem(at: sensitivityIndex(for: controller.settings.wakeKeywordsThreshold))
         phraseValue.stringValue = "“\(controller.settings.wakePhrase)”"
@@ -246,7 +248,7 @@ final class SettingsWindowController: NSWindowController {
             try controller.updateShortcut(key: shortcutKey.stringValue,
                                           control: control.state == .on,
                                           option: option.state == .on,
-                                          command: command.state == .on)
+                                          command: command.state == .on, shift: shift.state == .on)
             notice.textColor = .systemGreen
             notice.stringValue = "Saved. Remember to set the same combination in ChatGPT under Settings, then Voice."
         } catch { show(error.localizedDescription) }
