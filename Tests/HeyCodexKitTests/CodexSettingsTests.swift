@@ -34,6 +34,7 @@ final class CodexSettingsTests: XCTestCase {
             "wakePhrase":"Hey Codex"}
             """
         let settings = try JSONDecoder().decode(Settings.self, from: Data(legacy.utf8))
+        XCTAssertFalse(settings.voiceAudioKeepAliveEnabled)
         XCTAssertEqual(settings.wakePhrase, "Hey Codex")
         XCTAssertEqual(settings.commands, Command.seededDefaults)
     }
@@ -48,10 +49,12 @@ final class CodexSettingsTests: XCTestCase {
         settings.wakeKeywordsThreshold = 0.08
         settings.voiceShortcut = VoiceShortcut(key: ";", control: true, option: false, command: false)
         settings.voiceShortcutSetupCompleted = true
+        settings.voiceAudioKeepAliveEnabled = true
         try store.save(settings)
         XCTAssertEqual(store.load().wakePhrase, "Hey Jarvis")
         XCTAssertEqual(store.load().wakeKeywordsThreshold, 0.08)
         XCTAssertEqual(store.load().voiceShortcut, settings.voiceShortcut)
         XCTAssertTrue(store.load().voiceShortcutSetupCompleted)
+        XCTAssertTrue(store.load().voiceAudioKeepAliveEnabled)
     }
 }

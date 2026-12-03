@@ -10,6 +10,8 @@ final class SettingsWindowController: NSWindowController {
     private let shift = NSButton(checkboxWithTitle: "Shift", target: nil, action: nil)
     private let command = NSButton(checkboxWithTitle: "Command", target: nil, action: nil)
     private let sensitivity = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let voiceAudioKeepAlive = NSButton(checkboxWithTitle: "Keep audio output awake during Voice",
+                                               target: nil, action: nil)
     private let autoUpdates = NSButton(checkboxWithTitle: "Check for updates automatically",
                                        target: nil, action: nil)
     private let inputDevice = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -107,6 +109,10 @@ final class SettingsWindowController: NSWindowController {
         keyRow.spacing = 8
         keyRow.setCustomSpacing(18, after: shortcutKey)
         root.addArrangedSubview(keyRow)
+        voiceAudioKeepAlive.target = self
+        voiceAudioKeepAlive.action = #selector(saveVoiceAudioKeepAlive)
+        root.addArrangedSubview(voiceAudioKeepAlive)
+        root.addArrangedSubview(hint("Plays a low-level tone through your Mac’s current sound output during a Voice chat started by your wake phrase."))
 
         root.addArrangedSubview(rule())
 
@@ -148,6 +154,7 @@ final class SettingsWindowController: NSWindowController {
         command.state = shortcut.command ? .on : .off
         sensitivity.selectItem(at: sensitivityIndex(for: controller.settings.wakeKeywordsThreshold))
         phraseValue.stringValue = "“\(controller.settings.wakePhrase)”"
+        voiceAudioKeepAlive.state = controller.settings.voiceAudioKeepAliveEnabled ? .on : .off
         autoUpdates.state = controller.settings.automaticUpdateChecks ? .on : .off
         reloadInputDevices()
         notice.stringValue = ""
@@ -211,6 +218,16 @@ final class SettingsWindowController: NSWindowController {
             notice.stringValue = "Saved. Listening restarted on \(controller.activeInputName ?? "the new microphone")."
             reloadInputDevices()
         } catch { show(error.localizedDescription) }
+    }
+
+    @objc private func saveVoiceAudioKeepAlive() {
+        do {
+            try controller.setVoiceAudioKeepAlive(voiceAudioKeepAlive.state == .on)
+            notice.stringValue = ""
+        } catch {
+            voiceAudioKeepAlive.state = controller.settings.voiceAudioKeepAliveEnabled ? .on : .off
+            show(error.localizedDescription)
+        }
     }
 
     @objc private func saveAutoUpdates() {

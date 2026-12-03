@@ -61,6 +61,7 @@ let package = Package(
                 "SettingsWindowController.swift",
                 "SetupWindowController.swift",
                 "WakePhraseEnrollmentWindowController.swift",
+                "VoiceAudioKeepAlive.swift",
                 "WakeWordEngineHolder.swift"
             ]
         ),

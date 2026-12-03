@@ -41,6 +41,8 @@ final class AppController {
     private let keywords = KeywordStore()
     private let trust: VoiceDetectionTrust
     private var panelWatch: Timer?
+    private let voiceAudioKeepAlive = VoiceAudioKeepAlive()
+    private var wakeOpenedVoice = false
     private(set) var availableUpdate: (version: String, url: URL)?
     var onUpdateStatus: ((UpdateStatus) -> Void)?
     private var audio: AudioCapture?
@@ -116,7 +118,7 @@ final class AppController {
         }
         try SettingsStore().save(updated)
         settings = updated
-        if isListening { stopPipeline(); startListening() }
+        if isListening { stopPipeline(maintainingVoiceSession: true); startListening() }
     }
 
     /// Follow the system input device while set to Automatic.
@@ -143,7 +145,7 @@ final class AppController {
                 guard self.settings.inputDeviceUID == nil else { return }
                 guard wanted != current else { return }
                 Log.audio.info("switching capture to \(wanted, privacy: .public)")
-                self.stopPipeline()
+                self.stopPipeline(maintainingVoiceSession: true)
                 self.startListening()
             }
         }
@@ -166,7 +168,7 @@ final class AppController {
                     guard let self else { return }
                     Log.audio.info("device \(name.rawValue, privacy: .public)")
                     guard self.isListening else { return }
-                    self.stopPipeline()
+                    self.stopPipeline(maintainingVoiceSession: true)
                     self.startListening()
                 }
             }
@@ -309,6 +311,7 @@ final class AppController {
     func startListening() {
         guard audio == nil else { return }
         guard let modelsDirectory else {
+            stopVoiceSessionTracking()
             status = .failed("The speech model is missing from this build. Reinstalling Hey Codex should fix it.")
             return
         }
@@ -351,7 +354,7 @@ final class AppController {
     func stopListening() { stopPipeline(); status = .stopped }
 
     func rearmVoice() {
-        stopPanelWatch()
+        stopVoiceSessionTracking()
         activation.rearm()
         rearmWakeEngine()
         status = isListening ? .listening : .stopped
@@ -455,7 +458,7 @@ final class AppController {
         // would *open* Voice instead. Re-arm without posting anything.
         if trust.isProven, !panel.isPanelVisible() {
             activation.completeClose(success: true)
-            stopPanelWatch()
+            stopVoiceSessionTracking()
             rearmWakeEngine()
             status = isListening ? .listening : .stopped
             return
@@ -464,7 +467,7 @@ final class AppController {
             guard let self else { return }
             self.activation.completeClose(success: result.isSuccess)
             if result.isSuccess {
-                self.stopPanelWatch()
+                self.stopVoiceSessionTracking()
                 self.rearmWakeEngine()
             }
             self.status = result.isSuccess ? (self.isListening ? .listening : .stopped)
@@ -482,7 +485,7 @@ final class AppController {
         updated.voiceShortcut = shortcut
         try SettingsStore().save(updated)
         settings = updated
-        if isListening { stopPipeline(); startListening() }
+        if isListening { stopPipeline(maintainingVoiceSession: true); startListening() }
     }
 
     /// Applies a bounded wake sensitivity immediately. Lower KWS thresholds are
@@ -496,7 +499,7 @@ final class AppController {
         updated.wakeKeywordsThreshold = threshold
         try SettingsStore().save(updated)
         settings = updated
-        if isListening { stopPipeline(); startListening() }
+        if isListening { stopPipeline(maintainingVoiceSession: true); startListening() }
     }
 
     /// Whether the user has enrolled their own wake phrase on this Mac.
@@ -646,9 +649,14 @@ final class AppController {
     }
 
     private func postAndConfirmLaunch() {
+        if isListening, !activation.isArmed {
+            wakeOpenedVoice = true
+            syncVoiceAudioKeepAlive()
+        }
         postVoiceShortcut { [weak self] result in
             guard let self else { return }
             guard result.isSuccess else {
+                self.stopVoiceSessionTracking()
                 self.activation.completeLaunch(success: false)
                 self.rearmWakeEngine()
                 self.status = .failed(result.failureDescription)
@@ -674,6 +682,8 @@ final class AppController {
             startPanelWatch()
             return
         }
+        // An unconfirmed launch cannot be watched for closure. Stop the tone.
+        stopVoiceSessionTracking()
         // If ChatGPT is running and its windows are enumerable, a missing panel is
         // real evidence even on a first attempt, and latching would strand the
         // user believing a session is open. Only an unproven detector with no
@@ -726,19 +736,37 @@ final class AppController {
 
     private func panelWatchTick() {
         guard isListening, !activation.isArmed, trust.isProven else {
-            stopPanelWatch()
+            stopVoiceSessionTracking()
             return
         }
         guard !panel.isPanelVisible() else { return }
-        stopPanelWatch()
+        stopVoiceSessionTracking()
         activation.rearm()
         rearmWakeEngine()
         status = .listening
     }
 
-    private func stopPanelWatch() {
+    private func stopVoiceSessionTracking() {
         panelWatch?.invalidate()
         panelWatch = nil
+        wakeOpenedVoice = false
+        voiceAudioKeepAlive.stop()
+    }
+
+    func setVoiceAudioKeepAlive(_ enabled: Bool) throws {
+        var updated = settings
+        updated.voiceAudioKeepAliveEnabled = enabled
+        try SettingsStore().save(updated)
+        settings = updated
+        syncVoiceAudioKeepAlive()
+    }
+
+    private func syncVoiceAudioKeepAlive() {
+        guard wakeOpenedVoice, settings.voiceAudioKeepAliveEnabled else {
+            voiceAudioKeepAlive.stop()
+            return
+        }
+        voiceAudioKeepAlive.start()
     }
 
     private func persistDetectionProven(_ proven: Bool) {
@@ -757,8 +785,8 @@ final class AppController {
         }
     }
 
-    private func stopPipeline() {
-        stopPanelWatch()
+    private func stopPipeline(maintainingVoiceSession: Bool = false) {
+        if !maintainingVoiceSession { stopVoiceSessionTracking() }
         audio?.stop()
         audio = nil
         wake = nil

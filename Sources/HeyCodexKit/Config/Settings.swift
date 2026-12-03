@@ -31,6 +31,7 @@ public struct Settings: Codable, Equatable, Sendable {
     /// machine. Until then the helper cannot tell "Voice is closed" from
     /// "this ChatGPT build does not expose the signal", so it does not try.
     public var voicePanelDetectionProven: Bool
+    public var voiceAudioKeepAliveEnabled: Bool
     /// Whether Hey Codex may ask GitHub for the latest release version. This is
     /// the only network request the app ever makes, and it is the only setting
     /// that turns any network access on or off.
@@ -58,6 +59,7 @@ public struct Settings: Codable, Equatable, Sendable {
                 loginItemConfigured: Bool = false,
                 voiceShortcutSetupCompleted: Bool = false,
                 voicePanelDetectionProven: Bool = false,
+                voiceAudioKeepAliveEnabled: Bool = false,
                 automaticUpdateChecks: Bool = true,
                 inputDeviceUID: String? = nil,
                 inputDeviceName: String? = nil,
@@ -76,6 +78,7 @@ public struct Settings: Codable, Equatable, Sendable {
         self.loginItemConfigured = loginItemConfigured
         self.voiceShortcutSetupCompleted = voiceShortcutSetupCompleted
         self.voicePanelDetectionProven = voicePanelDetectionProven
+        self.voiceAudioKeepAliveEnabled = voiceAudioKeepAliveEnabled
         self.automaticUpdateChecks = automaticUpdateChecks
         self.inputDeviceUID = inputDeviceUID
         self.inputDeviceName = inputDeviceName
@@ -110,6 +113,8 @@ public struct Settings: Codable, Equatable, Sendable {
         self.voiceShortcutSetupCompleted = try container.decodeIfPresent(Bool.self, forKey: .voiceShortcutSetupCompleted)
             ?? false
         self.voicePanelDetectionProven = try container.decodeIfPresent(Bool.self, forKey: .voicePanelDetectionProven)
+            ?? false
+        self.voiceAudioKeepAliveEnabled = try container.decodeIfPresent(Bool.self, forKey: .voiceAudioKeepAliveEnabled)
             ?? false
         self.automaticUpdateChecks = try container.decodeIfPresent(Bool.self, forKey: .automaticUpdateChecks)
             ?? true

@@ -41,6 +41,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let accessibilityRelaunchArgument = "--relaunched-after-accessibility-grant"
     private let menu = NSMenu()
 
+    func applicationWillTerminate(_ notification: Notification) {
+        controller.stopListening()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "Hey Codex listener") {
             image.isTemplate = true
