@@ -51,6 +51,16 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     private let restartButton = NSButton(title: "Restart Hey Codex",
                                         target: nil, action: nil)
 
+    private static let screenRecordingResumeKey = "resumeSetupAfterScreenRecordingRequest"
+
+    @discardableResult
+    static func consumeScreenRecordingResume() -> Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: screenRecordingResumeKey) else { return false }
+        defaults.removeObject(forKey: screenRecordingResumeKey)
+        return true
+    }
+
     /// Returning users can review all permissions before testing again.
     static func startingPage(for controller: AppController) -> Page {
         controller.setupState.isComplete ? .permissions : .welcome
@@ -125,10 +135,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
                 self.grantAccessibility()
             }
         }
-        screenRow.onAction = { [weak self] in
-            self?.controller.requestScreenRecordingPermission()
-            self?.refreshPermissionRows()
-        }
+        screenRow.onAction = { [weak self] in self?.grantScreenRecording() }
         root.addArrangedSubview(permissionsStack)
 
         voiceShortcutStatus.font = .systemFont(ofSize: 13, weight: .medium)
@@ -332,7 +339,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
                 """
         case .ready:
             return controller.hasScreenRecordingPermission ? ""
-                : "If macOS asks you to quit and reopen after allowing Screen Recording, use Restart Hey Codex."
+                : "If macOS asks you to quit and reopen after allowing Screen Recording, setup returns here."
         }
     }
 
@@ -362,6 +369,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func goToTest() {
+        Self.consumeScreenRecordingResume()
         page = .test
         render()
     }
@@ -389,6 +397,14 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         controller.openVoiceShortcutSettings()
+        refreshPermissionRows()
+    }
+
+    private func grantScreenRecording() {
+        guard !controller.hasScreenRecordingPermission else { return }
+        // System Settings can quit and reopen the app without our launch arguments.
+        UserDefaults.standard.set(true, forKey: Self.screenRecordingResumeKey)
+        controller.requestScreenRecordingPermission()
         refreshPermissionRows()
     }
 
@@ -437,7 +453,15 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    @objc private func closeSetup() { close() }
+    @objc private func closeSetup() {
+        Self.consumeScreenRecordingResume()
+        close()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        Self.consumeScreenRecordingResume()
+        return true
+    }
 
     func windowWillClose(_ notification: Notification) {
         poll?.invalidate()

@@ -69,7 +69,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Discovery is handled by the status item carrying readable text, which
         // works regardless of activation state. Programmatically opening the
         // menu at launch does not, so it is not relied on.
-        if didRelaunchForAccessibility || CommandLine.arguments.contains(Self.setupRelaunchArgument) {
+        let resumeScreenRecordingSetup = SetupWindowController.consumeScreenRecordingResume()
+        if resumeScreenRecordingSetup {
+            Log.launch.info("Resuming setup after the Screen Recording request")
+        }
+        if resumeScreenRecordingSetup || didRelaunchForAccessibility
+            || CommandLine.arguments.contains(Self.setupRelaunchArgument) {
             // Came back from the automatic post-grant relaunch: pick the flow up
             // where it left off rather than leaving a blank menu bar.
             showSetup(startAt: .permissions)
@@ -410,7 +415,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        controller.needsFirstRunSetup ? openSetup() : openSettings()
+        if let setupWindow {
+            setupWindow.present()
+        } else if controller.needsFirstRunSetup {
+            openSetup()
+        } else {
+            openSettings()
+        }
         return true
     }
 }
