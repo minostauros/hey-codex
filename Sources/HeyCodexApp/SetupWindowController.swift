@@ -5,10 +5,8 @@ import HeyCodexKit
 ///
 /// 1. What this is, and why an always-listening app is safe. This is the page
 ///    that earns the microphone permission, and a menu could not carry it.
-/// 2. Both permissions together, each with live state, so progress is visible
-///    and a revoked permission is obvious later.
-/// 3. One real test, which also proves the hotkey matches ChatGPT, then where
-///    the app lives from now on.
+/// 2. Microphone and Accessibility permissions, with live status.
+/// 3. A test of the Voice hotkey read from ChatGPT.
 ///
 /// Reopenable from the menu on purpose. Permissions get revoked and hotkeys get
 /// changed, and "open setup and look at the ticks" is a better answer to a
@@ -40,27 +38,18 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     private let axRow = PermissionRow(title: "Accessibility",
                                       reason: "So it can press the ChatGPT Voice hotkey on your behalf. That is all it does with this.")
     private let permissionsStack = NSStackView()
+    private var isTesting = false
+    private let voiceShortcutStatus = NSTextField(wrappingLabelWithString: "")
     /// The escape hatch. Granting Accessibility by adding the app in System
     /// Settings, rather than through the app's own prompt, does not always reach
     /// a process that is already running: `AXIsProcessTrusted` keeps saying no,
     /// so the automatic post-grant relaunch never triggers and setup has no way
     /// forward. A restart the user can press does not depend on macOS
     /// volunteering anything.
-    private let restartButton = NSButton(title: "Already allowed it? Restart Hey Codex",
+    private let restartButton = NSButton(title: "Restart Hey Codex",
                                         target: nil, action: nil)
 
-    /// The hotkey editor lives on the test page. Telling people to change
-    /// ChatGPT to suit us is backwards: plenty already have a Voice hotkey they
-    /// like, and Hey Codex is the side that should adapt.
-    private let hotkeyStack = NSStackView()
-    private let control = NSButton(checkboxWithTitle: "Control", target: nil, action: nil)
-    private let option = NSButton(checkboxWithTitle: "Option", target: nil, action: nil)
-    private let shift = NSButton(checkboxWithTitle: "Shift", target: nil, action: nil)
-    private let command = NSButton(checkboxWithTitle: "Command", target: nil, action: nil)
-    private let keyField = NSTextField(string: "V")
-
-    /// The page a fresh window should open on. Reopening a finished setup from
-    /// the menu must not march the user through the welcome text again.
+    /// Returning users can go directly to the hotkey test.
     static func startingPage(for controller: AppController) -> Page {
         controller.setupState.isComplete ? .test : .welcome
     }
@@ -69,7 +58,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         self.controller = controller
         self.finished = finished
         self.page = page
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 400),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 445),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Hey Codex Setup"
         window.isReleasedWhenClosed = false
@@ -135,17 +124,10 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         }
         root.addArrangedSubview(permissionsStack)
 
-        let keyLabel = NSTextField(labelWithString: "Key")
-        keyLabel.font = .systemFont(ofSize: 13)
-        keyField.alignment = .center
-        keyField.widthAnchor.constraint(equalToConstant: 40).isActive = true
-        hotkeyStack.orientation = .horizontal
-        hotkeyStack.spacing = 10
-        hotkeyStack.alignment = .centerY
-        for view in [control, option, shift, command, keyLabel, keyField] {
-            hotkeyStack.addArrangedSubview(view)
-        }
-        root.addArrangedSubview(hotkeyStack)
+        voiceShortcutStatus.font = .systemFont(ofSize: 13, weight: .medium)
+        voiceShortcutStatus.preferredMaxLayoutWidth = 490
+        voiceShortcutStatus.maximumNumberOfLines = 0
+        root.addArrangedSubview(voiceShortcutStatus)
 
         detail.font = .systemFont(ofSize: 12)
         detail.textColor = .labelColor
@@ -204,10 +186,10 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
             ⌨️  Activates the same Voice hotkey you would press yourself
             ✨  Want a custom phrase like “Hey Jarvis” instead? Do it in Settings
 
-            Just needs two permissions, setup in about a minute, and you are done.
+            Next, review the macOS permissions and test your Voice hotkey.
             """)
         permissionsStack.isHidden = true
-        hotkeyStack.isHidden = true
+        voiceShortcutStatus.isHidden = true
         detail.stringValue = ""
         primary.title = "Let's Go"
         primary.target = self
@@ -222,21 +204,16 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
 
     private func renderPermissions() {
         progressLabel.stringValue = "STEP 2 OF 3"
-        heading.stringValue = "Two quick permissions"
-        setBody("""
-            macOS will ask about each one separately. Grant them below and this page \
-            ticks along with you, so there is nothing to come back and confirm.
-            """)
+        heading.stringValue = "macOS permissions"
+        setBody("Allow Microphone and Accessibility to continue.")
         permissionsStack.isHidden = false
-        hotkeyStack.isHidden = true
+        voiceShortcutStatus.isHidden = true
         refreshPermissionRows()
         primary.title = "Continue"
         primary.target = self
         primary.action = #selector(goToTest)
         primary.keyEquivalent = "\r"
         primary.isHidden = false
-        primary.isEnabled = controller.setupState.isComplete
-        restartButton.isHidden = controller.setupState.isComplete
         secondary.title = "Not Now"
         secondary.target = self
         secondary.action = #selector(closeSetup)
@@ -245,14 +222,14 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
 
     private func renderTest() {
         progressLabel.stringValue = "STEP 3 OF 3"
-        heading.stringValue = "Match the Voice hotkey"
+        heading.stringValue = "Test your Voice hotkey"
         permissionsStack.isHidden = true
         if !controller.isChatGPTInstalled {
             setBody("""
                 Hey Codex works by pressing a hotkey inside the ChatGPT desktop app, and it \
                 is not installed on this Mac yet. Grab it first and then come back here.
                 """)
-            hotkeyStack.isHidden = true
+            voiceShortcutStatus.isHidden = true
             detail.stringValue = ""
             primary.title = "Get ChatGPT for Mac"
             primary.target = self
@@ -264,26 +241,14 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
             secondary.isHidden = false
             return
         }
-        setBody("""
-            Last thing: Hey Codex needs to know which hotkey opens Voice in ChatGPT, because \
-            that is the key it presses for you.
-
-            Check ChatGPT under Settings, then Voice. If it already shows a Voice chat hotkey, \
-            set the same one below. If it is empty, set it to anything and match it here.
-            """)
-        hotkeyStack.isHidden = false
-        loadHotkeyFields()
-        detail.attributedStringValue = hint("""
-            ✨  Want a different phrase?
-
-            Use anything you like: “Hey Jarvis”, “Hey Computer”, your dog's name.
-            From the menu bar icon, choose Use My Own Wake Phrase, say it three times, and it is yours.
-            """, bold: ["Use My Own Wake Phrase"])
-        primary.title = "Save and Test"
+        setBody("Set your Voice chat hotkey in ChatGPT Settings → Voice. Hey Codex checks for changes automatically.")
+        voiceShortcutStatus.isHidden = false
+        detail.stringValue = "To record a custom wake phrase, choose Use My Own Wake Phrase from the Hey Codex menu."
+        primary.title = "Test Voice Hotkey"
         primary.target = self
         primary.action = #selector(runTest)
         primary.keyEquivalent = "\r"
-        primary.isEnabled = true
+        refreshVoiceShortcutStatus()
         primary.isHidden = false
         secondary.title = "Done"
         secondary.target = self
@@ -344,19 +309,13 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         case .needsAccessibility, .accessibilityPendingRelaunch:
             if controller.accessibilityGrantIsStale {
                 return """
-                    Accessibility is blocking Continue, and macOS is ignoring the switch.
-                    • Why: replacing the app, including by an update, makes macOS treat it as                     a new app. The old entry stays visible but no longer counts.
-                    • Open Privacy & Security, Accessibility.
-                    • Select Hey Codex, remove it with the minus button.
-                    • Come back and click Allow.
+                    If macOS is ignoring the Accessibility switch after an update, remove the old \
+                    Hey Codex entry in Privacy & Security → Accessibility. Then come back and click Allow.
                     """
             }
             return """
-                Accessibility is blocking Continue.
-                • Click Allow next to Accessibility.
-                • Why nothing seems to happen: macOS shows no dialog for this one. It adds                 Hey Codex to Privacy & Security, Accessibility, switched off.
-                • Turn that switch on. That is the actual permission.
-                • This window restarts itself once it is on.
+                Click Allow next to Accessibility, then turn on Hey Codex in Privacy & Security → Accessibility. \
+                Hey Codex restarts when macOS applies the permission.
                 """
         case .ready:
             return ""
@@ -374,10 +333,8 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
                 guard let self else { return }
                 if self.page == .permissions {
                     self.refreshPermissionRows()
-                    if self.controller.setupState.isComplete {
-                        self.page = .test
-                        self.render()
-                    }
+                } else if self.page == .test, !self.voiceShortcutStatus.isHidden {
+                    self.refreshVoiceShortcutStatus()
                 }
             }
         }
@@ -425,55 +382,22 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         NSWorkspace.shared.open(URL(string: "https://openai.com/chatgpt/download/")!)
     }
 
-    /// Builds hint text with menu item names set in bold. Without it a sentence
-    /// like "Pick Use My Own Wake Phrase from the menu" gives the reader no way
-    /// to tell where the instruction stops and the menu item starts.
-    private func hint(_ text: String, bold: [String]) -> NSAttributedString {
-        let attributed = NSMutableAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: 12),
-            .foregroundColor: NSColor.labelColor,
-        ])
-        for phrase in bold {
-            var range = (text as NSString).range(of: phrase)
-            while range.location != NSNotFound {
-                attributed.addAttribute(.font,
-                                        value: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                                        range: range)
-                let next = NSRange(location: range.location + range.length,
-                                   length: (text as NSString).length - range.location - range.length)
-                range = (text as NSString).range(of: phrase, options: [], range: next)
-            }
+    private func refreshVoiceShortcutStatus() {
+        let shortcut = ChatGPTVoiceKeybindings.read().start
+        if voiceShortcutStatus.stringValue != shortcut.setupMessage {
+            voiceShortcutStatus.stringValue = shortcut.setupMessage
         }
-        return attributed
-    }
-
-    private func loadHotkeyFields() {
-        let shortcut = controller.settings.voiceShortcut
-        control.state = shortcut.control ? .on : .off
-        option.state = shortcut.option ? .on : .off
-        shift.state = shortcut.shift ? .on : .off
-        command.state = shortcut.command ? .on : .off
-        keyField.stringValue = shortcut.key.uppercased()
+        primary.isEnabled = shortcut.value != nil && !isTesting
     }
 
     @objc private func runTest() {
-        // Save what is on screen first, so the test always exercises the hotkey
-        // the user just told us about rather than a stale one.
-        do {
-            try controller.updateShortcut(key: keyField.stringValue,
-                                         control: control.state == .on,
-                                         option: option.state == .on,
-                                         command: command.state == .on, shift: shift.state == .on)
-        } catch {
-            heading.stringValue = "That hotkey will not work"
-            body.stringValue = error.localizedDescription
-            return
-        }
+        isTesting = true
         primary.isEnabled = false
         primary.title = controller.isChatGPTRunning ? "Testing…" : "Starting ChatGPT…"
         controller.testVoiceShortcut { [weak self] result in
             guard let self else { return }
-            self.primary.isEnabled = true
+            self.isTesting = false
+            self.refreshVoiceShortcutStatus()
             NSApp.activate(ignoringOtherApps: true)
             self.window?.makeKeyAndOrderFront(nil)
             switch result {
@@ -487,13 +411,8 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
                     ✨  Change your phrase, tune sensitivity, or re-test from there.
                     🙌  That is everything. Go talk to it.
                     """)
-                self.detail.attributedStringValue = self.hint("""
-                    Nothing opened? Then ChatGPT's Voice chat hotkey is not \(self.controller.settings.voiceShortcut.displayString) after all.
-
-                    Check it in ChatGPT under Settings, then Voice. Correct it above and test again.
-                    """, bold: ["Settings", "Voice"])
+                self.detail.stringValue = "You can test again after changing the shortcut in ChatGPT."
                 self.primary.title = "Test Again"
-                self.hotkeyStack.isHidden = false
                 self.secondary.title = "Done"
                 self.secondary.keyEquivalent = "\r"
             case .failure(let error):

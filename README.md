@@ -23,7 +23,7 @@ ChatGPT's desktop app has to be installed, but it does not have to be running or
 
 Fork of [cyburke/hey-codex](https://github.com/cyburke/hey-codex). Download the Apple Silicon build from [Releases](https://github.com/minostauros/hey-codex/releases/latest), unzip it, and move the app to Applications. You can also build it locally using the commands below.
 
-In ChatGPT Settings → Voice, assign **Control–Option–Shift–V** to **Voice chat hotkey**. Each accepted wake sends the configured shortcut once. ChatGPT chooses the conversation. The helper does not create a separate empty chat.
+In ChatGPT Settings → Voice, assign **Voice chat hotkey**, for example **Control–Option–Shift–V**. Hey Codex reads it automatically and sends it once per wake. ChatGPT chooses the conversation. The helper does not create a separate empty chat.
 
 Choose **Test Wake Phrase Without Starting Voice** in the menu to count detections. Choose **Finish Wake Phrase Test** to resume voice activation. **Test ChatGPT Voice Shortcut** tests the other half and reports when the floating panel could not be confirmed.
 
@@ -31,7 +31,7 @@ Choose **Test Wake Phrase Without Starting Voice** in the menu to count detectio
 
 It needs two permissions: Microphone, so it can hear you, and Accessibility, so it can press the hotkey. Grant Accessibility and the app restarts itself to pick it up.
 
-The shortcut in Hey Codex settings must match the one configured in ChatGPT.
+The **ChatGPT Voice Shortcuts** section in Hey Codex Settings shows the start and end shortcuts read from ChatGPT and explains when each is used.
 
 Everything else lives in the menu bar icon: change your phrase, adjust sensitivity, or reopen setup from **Setup & Diagnostics**.
 

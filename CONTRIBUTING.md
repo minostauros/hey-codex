@@ -16,7 +16,7 @@ Use `./scripts/build-release.sh` to make a self-contained `dist/HeyCodex.app`. I
 ## Product invariants
 
 - All wake-word processing and enrollment remain local.
-- Never inject Command–V. The release default is `⌃⌥V`, and the user-configured chord must match ChatGPT desktop’s Voice shortcut.
+- Never inject Command–V. The app reads the start and end shortcuts from ChatGPT desktop’s local keyboard settings.
 - Hey Codex may launch ChatGPT if it is not running (`AppController.ensureChatGPTRunning`), because a hotkey press reaches nothing with the app closed. It must never activate or focus it: `NSWorkspace.OpenConfiguration.activates` stays `false`, so ChatGPT starts in the background and the user's frontmost app does not change.
 - Preserve the one-shot activation latch. Repeated wake phrases must never toggle an open Voice session off.
 - Capture input only. `AudioCapture` is built on `AVCaptureSession`, not `AVAudioEngine`, because AVAudioEngine on macOS spans the default input *and* output and makes CoreAudio build a running aggregate device over both. On hardware where one device serves both directions that disturbed the user's audio output. `swift run hey-codex-selftest audio-footprint` fails if capture creates any device; do not regress it.

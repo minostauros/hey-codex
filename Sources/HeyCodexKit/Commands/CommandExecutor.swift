@@ -40,12 +40,12 @@ public struct CommandExecutor: Sendable {
                 return
             }
             let shortcut = settings.voiceShortcut
-            guard let steps = shortcut.keySequence else {
+            guard shortcut.isUsable else {
                 completion(.failure(.shellFailed("That hotkey key is not supported. Pick another one in Hey Codex settings.")))
                 return
             }
-            guard let source = CGEventSource(stateID: .hidSystemState) else {
-                completion(.failure(.shellFailed("macOS would not let Hey Codex build the keystroke. Try again in a moment.")))
+            guard let events = Self.keyboardEvents(for: shortcut) else {
+                completion(.failure(.shellFailed("macOS could not build the complete voice shortcut.")))
                 return
             }
             // Always post to the system HID tap, never to ChatGPT's pid, even
@@ -57,19 +57,36 @@ public struct CommandExecutor: Sendable {
             // own event queue and bypasses that dispatch, so the hot key handler
             // never fires. Focus is irrelevant to a Carbon hot key - the same
             // global post reaches it whether or not ChatGPT is in front.
-            var events: [CGEvent] = []
-            for step in steps {
-                guard let event = CGEvent(keyboardEventSource: source, virtualKey: step.code, keyDown: step.pressed) else {
-                    completion(.failure(.shellFailed("macOS could not build the complete voice shortcut.")))
-                    return
-                }
-                event.flags = step.flags
-                events.append(event)
-            }
-            // Allocate the whole chord before posting any modifier-down event.
             for event in events { event.post(tap: .cghidEventTap) }
             completion(.success(()))
         }
+    }
+
+    /// Sends an app-scoped binding without foregrounding ChatGPT. Use the
+    /// regular event stream when ChatGPT already owns keyboard focus.
+    @MainActor
+    public static func postAppVoiceShortcut(_ shortcut: VoiceShortcut, to pid: pid_t) -> Bool {
+        guard CGPreflightPostEventAccess(), let events = keyboardEvents(for: shortcut) else { return false }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+            for event in events { event.post(tap: .cghidEventTap) }
+        } else {
+            for event in events { event.postToPid(pid) }
+        }
+        return true
+    }
+
+    private static func keyboardEvents(for shortcut: VoiceShortcut) -> [CGEvent]? {
+        guard let steps = shortcut.keySequence, let source = CGEventSource(stateID: .hidSystemState)
+        else { return nil }
+        // Allocate the whole chord before posting any modifier-down event.
+        var events: [CGEvent] = []
+        for step in steps {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: step.code, keyDown: step.pressed)
+            else { return nil }
+            event.flags = step.flags
+            events.append(event)
+        }
+        return events
     }
 
     public static func defaultRunShell(_ script: String) throws {

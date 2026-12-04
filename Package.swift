@@ -56,6 +56,7 @@ let package = Package(
             path: "Sources/HeyCodexApp",
             sources: [
                 "AppController.swift",
+                "ChatGPTVoiceShortcutLabels.swift",
                 "HeyCodexApp.swift",
                 "LoginItem.swift",
                 "SettingsWindowController.swift",
@@ -71,6 +72,7 @@ let package = Package(
             path: "Tests/HeyCodexKitTests",
             sources: [
                 "CodexSettingsTests.swift",
+                "ChatGPTVoiceKeybindingsTests.swift",
                 "CaptureSessionTests.swift",
                 "EnrollmentDiagnosticsTests.swift",
                 "KeywordStoreTests.swift",

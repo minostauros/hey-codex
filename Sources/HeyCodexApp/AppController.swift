@@ -475,19 +475,6 @@ final class AppController {
         }
     }
 
-    func updateShortcut(key: String, control: Bool, option: Bool, command: Bool, shift: Bool) throws {
-        guard let normalized = VoiceShortcut.normalizedKey(key) else {
-            throw ValidationError("Pick one printable key, like V, ; or /.")
-        }
-        let shortcut = VoiceShortcut(key: normalized, control: control, option: option, command: command, shift: shift)
-        guard shortcut.isUsable else { throw ValidationError("A hotkey needs at least one modifier plus a key.") }
-        var updated = settings
-        updated.voiceShortcut = shortcut
-        try SettingsStore().save(updated)
-        settings = updated
-        if isListening { stopPipeline(maintainingVoiceSession: true); startListening() }
-    }
-
     /// Applies a bounded wake sensitivity immediately. Lower KWS thresholds are
     /// more eager, but are deliberately capped to avoid turning ordinary speech
     /// into a wake phrase.
@@ -691,7 +678,7 @@ final class AppController {
         if isChatGPTRunning {
             activation.completeLaunch(success: false)
             rearmWakeEngine()
-            status = .failed("Voice did not open. Check that \(settings.voiceShortcut.displayString) is set as the Voice chat hotkey in ChatGPT.")
+            status = .failed("Voice did not open. Check the Voice chat hotkey in ChatGPT Settings, then try again.")
             return
         }
         guard trust.isProven else {
@@ -709,7 +696,7 @@ final class AppController {
         }
         activation.completeLaunch(success: false)
         rearmWakeEngine()
-        status = .failed("Voice did not open. Make sure \(settings.voiceShortcut.displayString) is the Voice chat hotkey in ChatGPT, then try again.")
+        status = .failed("Voice did not open. Check the Voice chat hotkey in ChatGPT Settings, then try again.")
     }
 
     /// Polls for the panel to reach `visible`. Returns false on timeout.
@@ -778,8 +765,15 @@ final class AppController {
     }
 
     private func postVoiceShortcut(completion: @escaping @MainActor (Result<Void, LaunchFailure>) -> Void) {
+        let binding = ChatGPTVoiceKeybindings.read().start
+        guard let shortcut = binding.value else {
+            completion(.failure(.shellFailed(binding.setupMessage)))
+            return
+        }
         status = .activating
-        let executor = CommandExecutor(settings: settings)
+        var launchSettings = settings
+        launchSettings.voiceShortcut = shortcut
+        let executor = CommandExecutor(settings: launchSettings)
         executor.execute(Command.seededDefaults[0], prompt: nil) { result in
             Task { @MainActor in completion(result) }
         }

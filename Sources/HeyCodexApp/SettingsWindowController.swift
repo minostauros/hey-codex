@@ -6,15 +6,12 @@ private final class SettingsScrollContent: NSView {
 }
 
 @MainActor
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let settingsWidth: CGFloat = 540
     private let controller: AppController
     private let contentStack = NSStackView()
-    private let shortcutKey = NSTextField(string: "v")
-    private let control = NSButton(checkboxWithTitle: "Control", target: nil, action: nil)
-    private let option = NSButton(checkboxWithTitle: "Option", target: nil, action: nil)
-    private let shift = NSButton(checkboxWithTitle: "Shift", target: nil, action: nil)
-    private let command = NSButton(checkboxWithTitle: "Command", target: nil, action: nil)
+    private let startShortcutLabel = NSTextField(wrappingLabelWithString: "")
+    private let endShortcutLabel = NSTextField(wrappingLabelWithString: "")
     private let sensitivity = NSPopUpButton(frame: .zero, pullsDown: false)
     private let voiceAudioKeepAlive = NSButton(checkboxWithTitle: "Keep audio output awake during Voice",
                                                target: nil, action: nil)
@@ -42,6 +39,7 @@ final class SettingsWindowController: NSWindowController {
         window.title = "Hey Codex Settings"
         window.isMovableByWindowBackground = true
         super.init(window: window)
+        window.delegate = self
         buildView()
         reload()
         fitWindowToScreen()
@@ -116,28 +114,16 @@ final class SettingsWindowController: NSWindowController {
         root.addArrangedSubview(rule())
 
         // Shortcut ---------------------------------------------------------
-        root.addArrangedSubview(sectionHeader("ChatGPT Voice hotkey"))
-        root.addArrangedSubview(body("Hey Codex presses this for you, so it has to match the Voice chat hotkey set in ChatGPT. Change it in both places or neither."))
-        // Modifiers and the key live on separate rows. Inline, the "Command"
-        // checkbox sat flush against the "Key" field label and the row read as
-        // "Command Key" - a misparse this window can least afford.
-        let modifiers = NSStackView(views: [control, option, shift, command])
-        modifiers.orientation = .horizontal
-        modifiers.spacing = 14
-        root.addArrangedSubview(modifiers)
-
-        let keyLabel = NSTextField(labelWithString: "Key")
-        keyLabel.font = .systemFont(ofSize: 13)
-        keyLabel.textColor = .labelColor
-        shortcutKey.alignment = .center
-        shortcutKey.maximumNumberOfLines = 1
-        shortcutKey.widthAnchor.constraint(equalToConstant: 40).isActive = true
-        let saveShortcutButton = NSButton(title: "Save", target: self, action: #selector(saveShortcut))
-        let keyRow = NSStackView(views: [keyLabel, shortcutKey, saveShortcutButton])
-        keyRow.orientation = .horizontal
-        keyRow.spacing = 8
-        keyRow.setCustomSpacing(18, after: shortcutKey)
-        root.addArrangedSubview(keyRow)
+        root.addArrangedSubview(sectionHeader("ChatGPT Voice Shortcuts"))
+        root.addArrangedSubview(body("Hey Codex reads these shortcuts from ChatGPT. Change the start shortcut in ChatGPT Settings → Voice and the end shortcut in ChatGPT’s keyboard shortcuts."))
+        for label in [startShortcutLabel, endShortcutLabel] {
+            label.font = .systemFont(ofSize: 13, weight: .semibold)
+            label.preferredMaxLayoutWidth = 470
+        }
+        root.addArrangedSubview(startShortcutLabel)
+        root.addArrangedSubview(hint("Opens Voice when you say the wake phrase."))
+        root.addArrangedSubview(endShortcutLabel)
+        root.addArrangedSubview(hint("Ends an active voice call from the ChatGPT app."))
         voiceAudioKeepAlive.target = self
         voiceAudioKeepAlive.action = #selector(saveVoiceAudioKeepAlive)
         root.addArrangedSubview(voiceAudioKeepAlive)
@@ -175,12 +161,7 @@ final class SettingsWindowController: NSWindowController {
     }
 
     private func reload() {
-        let shortcut = controller.settings.voiceShortcut
-        shortcutKey.stringValue = shortcut.key.uppercased()
-        control.state = shortcut.control ? .on : .off
-        option.state = shortcut.option ? .on : .off
-        shift.state = shortcut.shift ? .on : .off
-        command.state = shortcut.command ? .on : .off
+        refreshVoiceShortcuts()
         sensitivity.selectItem(at: sensitivityIndex(for: controller.settings.wakeKeywordsThreshold))
         phraseValue.stringValue = "“\(controller.settings.wakePhrase)”"
         voiceAudioKeepAlive.state = controller.settings.voiceAudioKeepAliveEnabled ? .on : .off
@@ -289,15 +270,14 @@ final class SettingsWindowController: NSWindowController {
         } catch { show(error.localizedDescription) }
     }
 
-    @objc private func saveShortcut() {
-        do {
-            try controller.updateShortcut(key: shortcutKey.stringValue,
-                                          control: control.state == .on,
-                                          option: option.state == .on,
-                                          command: command.state == .on, shift: shift.state == .on)
-            notice.textColor = .systemGreen
-            notice.stringValue = "Saved. Remember to set the same combination in ChatGPT under Settings, then Voice."
-        } catch { show(error.localizedDescription) }
+    func windowDidBecomeKey(_ notification: Notification) {
+        refreshVoiceShortcuts()
+    }
+
+    private func refreshVoiceShortcuts() {
+        let bindings = ChatGPTVoiceKeybindings.read()
+        startShortcutLabel.stringValue = "Voice chat hotkey   ·   \(bindings.start.displayName)"
+        endShortcutLabel.stringValue = "End Active Voice Chat   ·   \(bindings.end.displayName)"
     }
 
     private func show(_ text: String) {
