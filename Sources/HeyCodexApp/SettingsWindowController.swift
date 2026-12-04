@@ -1,9 +1,15 @@
 import AppKit
 import HeyCodexKit
 
+private final class SettingsScrollContent: NSView {
+    override var isFlipped: Bool { true }
+}
+
 @MainActor
 final class SettingsWindowController: NSWindowController {
+    private static let settingsWidth: CGFloat = 540
     private let controller: AppController
+    private let contentStack = NSStackView()
     private let shortcutKey = NSTextField(string: "v")
     private let control = NSButton(checkboxWithTitle: "Control", target: nil, action: nil)
     private let option = NSButton(checkboxWithTitle: "Option", target: nil, action: nil)
@@ -30,22 +36,26 @@ final class SettingsWindowController: NSWindowController {
 
     init(controller: AppController) {
         self.controller = controller
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 540),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Self.settingsWidth, height: 540),
                               styleMask: [.titled, .closable, .miniaturizable],
                               backing: .buffered, defer: false)
         window.title = "Hey Codex Settings"
         window.isMovableByWindowBackground = true
-        window.center()
         super.init(window: window)
         buildView()
         reload()
-        // Size to the content instead of a hardcoded height: the sections wrap
-        // to the user's text size, and a fixed frame clips the last one.
-        if let root = window.contentView {
-            window.layoutIfNeeded()
-            window.setContentSize(NSSize(width: 540, height: ceil(root.fittingSize.height)))
-        }
+        fitWindowToScreen()
         window.center()
+    }
+
+    private func fitWindowToScreen() {
+        guard let window, let screen = window.screen ?? NSScreen.main else { return }
+        window.layoutIfNeeded()
+        let titleHeight = window.frame.height - window.contentRect(forFrameRect: window.frame).height
+        let availableHeight = screen.visibleFrame.height - titleHeight - 24
+        let height = min(ceil(contentStack.fittingSize.height), availableHeight)
+        window.setContentSize(NSSize(width: Self.settingsWidth, height: max(1, height)))
+        window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: false)
     }
 
     @available(*, unavailable)
@@ -53,12 +63,31 @@ final class SettingsWindowController: NSWindowController {
 
     private func buildView() {
         guard let window else { return }
-        let root = NSStackView()
+        let root = contentStack
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = 10
         root.edgeInsets = NSEdgeInsets(top: 22, left: 26, bottom: 22, right: 26)
-        window.contentView = root
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.borderType = .noBorder
+        let document = SettingsScrollContent()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
+        window.contentView = scroll
+        root.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(root)
+        NSLayoutConstraint.activate([
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            root.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            root.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            root.topAnchor.constraint(equalTo: document.topAnchor),
+            root.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+        ])
 
         // Wake phrase ------------------------------------------------------
         root.addArrangedSubview(sectionHeader("Your wake phrase"))
@@ -308,6 +337,7 @@ final class SettingsWindowController: NSWindowController {
 
     override func showWindow(_ sender: Any?) {
         reload()
+        fitWindowToScreen()
         super.showWindow(sender)
     }
 
