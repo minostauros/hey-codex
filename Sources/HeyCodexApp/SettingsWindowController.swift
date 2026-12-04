@@ -19,6 +19,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                                                target: nil, action: nil)
     private let contextFork = NSButton(checkboxWithTitle: "Start Voice in a fork of a source chat", target: nil, action: nil)
     private let contextSource = NSTextField(string: "")
+    private let chatGPTMicKeepAlive = NSButton(checkboxWithTitle: "Keep audio awake while ChatGPT uses the microphone",
+                                              target: nil, action: nil)
     private let autoUpdates = NSButton(checkboxWithTitle: "Check for updates automatically",
                                        target: nil, action: nil)
     private let inputDevice = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -134,7 +136,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         voiceAudioKeepAlive.target = self
         voiceAudioKeepAlive.action = #selector(saveVoiceAudioKeepAlive)
         root.addArrangedSubview(voiceAudioKeepAlive)
-        root.addArrangedSubview(hint("Plays a low-level tone through your Mac’s current sound output during a Voice chat started by your wake phrase."))
+        chatGPTMicKeepAlive.target = self
+        chatGPTMicKeepAlive.action = #selector(saveChatGPTMicKeepAlive)
+        root.addArrangedSubview(chatGPTMicKeepAlive)
+        root.addArrangedSubview(hint("Also covers inline Voice and dictation."))
         contextFork.target = self
         contextFork.action = #selector(saveContextFork)
         root.addArrangedSubview(contextFork)
@@ -188,6 +193,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         voiceAudioKeepAlive.state = controller.settings.voiceAudioKeepAliveEnabled ? .on : .off
         contextFork.state = controller.settings.startVoiceFromContextFork ? .on : .off
         contextSource.stringValue = controller.settings.voiceContextSourceID.map { "codex://threads/\($0.uuidString.lowercased())" } ?? ""
+        chatGPTMicKeepAlive.state = controller.settings.voiceKeepAliveForChatGPTInput ? .on : .off
         autoUpdates.state = controller.settings.automaticUpdateChecks ? .on : .off
         reloadInputDevices()
         notice.stringValue = ""
@@ -277,6 +283,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             }
         } catch {
             contextFork.state = controller.settings.startVoiceFromContextFork ? .on : .off
+            show(error.localizedDescription)
+        }
+    }
+
+    @objc private func saveChatGPTMicKeepAlive() {
+        do {
+            try controller.setChatGPTMicKeepAlive(chatGPTMicKeepAlive.state == .on)
+            notice.stringValue = ""
+        } catch {
+            chatGPTMicKeepAlive.state = controller.settings.voiceKeepAliveForChatGPTInput ? .on : .off
             show(error.localizedDescription)
         }
     }

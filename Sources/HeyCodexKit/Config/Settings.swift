@@ -35,6 +35,7 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Opt-in source for a fresh contextual Voice chat on each wake.
     public var voiceContextSourceID: UUID?
     public var startVoiceFromContextFork: Bool
+    public var voiceKeepAliveForChatGPTInput: Bool
     public var showVoiceChatWindow: Bool
     /// Whether Hey Codex may ask GitHub for the latest release version. This is
     /// the only network request the app ever makes, and it is the only setting
@@ -66,6 +67,7 @@ public struct Settings: Codable, Equatable, Sendable {
                 voiceAudioKeepAliveEnabled: Bool = false,
                 voiceContextSourceID: UUID? = nil,
                 startVoiceFromContextFork: Bool = false,
+                voiceKeepAliveForChatGPTInput: Bool = false,
                 showVoiceChatWindow: Bool = false,
                 automaticUpdateChecks: Bool = true,
                 inputDeviceUID: String? = nil,
@@ -88,6 +90,7 @@ public struct Settings: Codable, Equatable, Sendable {
         self.voiceAudioKeepAliveEnabled = voiceAudioKeepAliveEnabled
         self.voiceContextSourceID = voiceContextSourceID
         self.startVoiceFromContextFork = startVoiceFromContextFork
+        self.voiceKeepAliveForChatGPTInput = voiceKeepAliveForChatGPTInput
         self.showVoiceChatWindow = showVoiceChatWindow
         self.automaticUpdateChecks = automaticUpdateChecks
         self.inputDeviceUID = inputDeviceUID
@@ -128,6 +131,7 @@ public struct Settings: Codable, Equatable, Sendable {
             ?? false
         self.voiceContextSourceID = try container.decodeIfPresent(UUID.self, forKey: .voiceContextSourceID)
         self.startVoiceFromContextFork = try container.decodeIfPresent(Bool.self, forKey: .startVoiceFromContextFork) ?? false
+        self.voiceKeepAliveForChatGPTInput = try container.decodeIfPresent(Bool.self, forKey: .voiceKeepAliveForChatGPTInput) ?? false
         self.showVoiceChatWindow = try container.decodeIfPresent(Bool.self, forKey: .showVoiceChatWindow)
             ?? false
         self.automaticUpdateChecks = try container.decodeIfPresent(Bool.self, forKey: .automaticUpdateChecks)

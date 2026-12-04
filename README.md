@@ -39,7 +39,9 @@ Once setup is done, Hey Codex starts itself when you log in, since it cannot hea
 
 Enable **Open and maximize the Voice chat window** in Hey Codex Settings to open the newly created Voice conversation and maximize its window when one new local chat can be identified. If the chat is saved only when Voice ends, it opens then.
 
-To inherit a conversation’s context, turn on **Start Voice in a fork of a source chat** and enter a local Codex chat link. Hey Codex opens a new fork on each wake and checks the composer for the waveform button. This needs Screen Recording permission and an unlocked desktop with an active display. If the screen is unavailable or Hey Codex cannot find the Voice button, it uses the ChatGPT Voice hotkey. The source link stays in your local settings.
+**Keep audio output awake during Voice** also covers manually opened floating Voice panels once panel detection has been verified.
+
+To inherit a conversation’s context, turn on **Start Voice in a fork of a source chat** and enter a local Codex chat link. Hey Codex opens a new fork on each wake and checks the composer for the waveform button. This needs Screen Recording permission and an unlocked desktop with an active display. If the screen is unavailable or Hey Codex cannot find the Voice button, it uses the ChatGPT Voice hotkey. The source link stays in your local settings. **Keep audio awake while ChatGPT uses the microphone** also covers inline Voice started by hand and ChatGPT dictation when the keep-alive feature is enabled.
 
 To end a Voice session, just tell ChatGPT Voice directly with anything like "Close this voice session" and it will do it. Hey Codex will notice and start listening again on its own. While an active Voice session is open, this tool stops listening, so your wake phrase does nothing.
 

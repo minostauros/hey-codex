@@ -36,9 +36,12 @@ final class AppController {
     private let keywords = KeywordStore()
     private let trust: VoiceDetectionTrust
     private var panelWatch: Timer?
+    private var idleVoiceWatch: Timer?
+    private var sawManualVoicePanel = false
     private var voiceSessionConfirmed = false
     private var voiceUsesMicrophoneMarker = false
     private var contextVoiceLaunched = false
+    private var chatGPTInputKeepAliveActive = false
     private let voiceAudioKeepAlive = VoiceAudioKeepAlive()
     private var wakeOpenedVoice = false
     private let voicePresentation = VoiceChatPresentation()
@@ -352,6 +355,7 @@ final class AppController {
             self.activeInputName = mic.deviceName
             Log.audio.info("capture started on \(mic.deviceName, privacy: .public) uid=\(mic.deviceUID, privacy: .public)")
             try mic.start()
+            syncIdleVoiceWatch()
             status = activation.isArmed ? .listening : .latched
         } catch {
             stopPipeline()
@@ -927,6 +931,44 @@ final class AppController {
         finishVoiceSession()
     }
 
+    private func syncIdleVoiceWatch() {
+        guard isListening, settings.voiceAudioKeepAliveEnabled else {
+            idleVoiceWatch?.invalidate()
+            idleVoiceWatch = nil
+            sawManualVoicePanel = false
+            return
+        }
+        guard idleVoiceWatch == nil else { return }
+        idleVoiceWatch = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkForManualVoiceSession() }
+        }
+    }
+
+    private func checkForManualVoiceSession() {
+        let usingMic = settings.voiceAudioKeepAliveEnabled && settings.voiceKeepAliveForChatGPTInput
+            && VoiceOutputTap.isChatGPTUsingMicrophone()
+        if chatGPTInputKeepAliveActive != usingMic {
+            chatGPTInputKeepAliveActive = usingMic
+            syncVoiceAudioKeepAlive()
+            Log.audio.info("ChatGPT microphone keep-alive active: \(usingMic)")
+        }
+        guard isListening, activation.isArmed, wakeTestCount == nil else {
+            sawManualVoicePanel = false
+            return
+        }
+        let visible = trust.isProven && panel.isPanelVisible()
+        let previouslyVisible = sawManualVoicePanel
+        sawManualVoicePanel = visible
+        let inMainWindow = !visible && voicePresentation.isChatGPTFrontmost && voicePresentation.isVoiceInMainWindow
+        guard inMainWindow || (visible && previouslyVisible), activation.beginLaunch() else { return }
+        voicePresentationTask?.cancel()
+        voicePresentationTask = nil
+        if inMainWindow { lastMainWindowVoiceSeen = .now }
+        status = .latched
+        Log.launch.info("Detected a Voice chat opened outside Hey Codex")
+        startPanelWatch()
+    }
+
     private func finishVoiceSession() {
         let finishedChat = pendingVoiceChat
         stopVoiceSessionTracking()
@@ -996,6 +1038,7 @@ final class AppController {
         voiceSessionConfirmed = false
         voiceUsesMicrophoneMarker = false
         contextVoiceLaunched = false
+        sawManualVoicePanel = false
         syncVoiceAudioKeepAlive()
     }
 
@@ -1022,16 +1065,28 @@ final class AppController {
         if cancelPendingFork { rearmVoice() }
     }
 
+    func setChatGPTMicKeepAlive(_ enabled: Bool) throws {
+        var updated = settings
+        updated.voiceKeepAliveForChatGPTInput = enabled
+        try SettingsStore().save(updated)
+        settings = updated
+        if !enabled { chatGPTInputKeepAliveActive = false }
+        syncIdleVoiceWatch()
+        syncVoiceAudioKeepAlive()
+    }
+
     func setVoiceAudioKeepAlive(_ enabled: Bool) throws {
         var updated = settings
         updated.voiceAudioKeepAliveEnabled = enabled
         try SettingsStore().save(updated)
         settings = updated
+        syncIdleVoiceWatch()
         syncVoiceAudioKeepAlive()
     }
 
     private func syncVoiceAudioKeepAlive() {
-        guard wakeOpenedVoice, settings.voiceAudioKeepAliveEnabled else {
+        guard settings.voiceAudioKeepAliveEnabled,
+              wakeOpenedVoice || voiceSessionConfirmed || chatGPTInputKeepAliveActive else {
             voiceAudioKeepAlive.stop()
             return
         }
@@ -1066,6 +1121,11 @@ final class AppController {
         audio?.stop()
         audio = nil
         wake = nil
+        if !maintainingVoiceSession {
+            chatGPTInputKeepAliveActive = false
+            syncVoiceAudioKeepAlive()
+        }
+        syncIdleVoiceWatch()
     }
 
     private func markVoiceShortcutSetupCompleted() {
