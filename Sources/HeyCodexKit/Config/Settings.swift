@@ -31,6 +31,7 @@ public struct Settings: Codable, Equatable, Sendable {
     /// machine. Until then the helper cannot tell "Voice is closed" from
     /// "this ChatGPT build does not expose the signal", so it does not try.
     public var voicePanelDetectionProven: Bool
+    public var keepDisplayAwake: Bool
     public var voiceAudioKeepAliveEnabled: Bool
     public var voiceAutoEndEnabled: Bool
     public var voiceAutoEndSilenceSeconds: Int
@@ -66,6 +67,7 @@ public struct Settings: Codable, Equatable, Sendable {
                 loginItemConfigured: Bool = false,
                 voiceShortcutSetupCompleted: Bool = false,
                 voicePanelDetectionProven: Bool = false,
+                keepDisplayAwake: Bool = false,
                 voiceAudioKeepAliveEnabled: Bool = false,
                 voiceAutoEndEnabled: Bool = false,
                 voiceAutoEndSilenceSeconds: Int = 5,
@@ -91,6 +93,7 @@ public struct Settings: Codable, Equatable, Sendable {
         self.loginItemConfigured = loginItemConfigured
         self.voiceShortcutSetupCompleted = voiceShortcutSetupCompleted
         self.voicePanelDetectionProven = voicePanelDetectionProven
+        self.keepDisplayAwake = keepDisplayAwake
         self.voiceAudioKeepAliveEnabled = voiceAudioKeepAliveEnabled
         self.voiceAutoEndEnabled = voiceAutoEndEnabled
         self.voiceAutoEndSilenceSeconds = max(1, voiceAutoEndSilenceSeconds)
@@ -133,6 +136,7 @@ public struct Settings: Codable, Equatable, Sendable {
             ?? false
         self.voicePanelDetectionProven = try container.decodeIfPresent(Bool.self, forKey: .voicePanelDetectionProven)
             ?? false
+        self.keepDisplayAwake = try container.decodeIfPresent(Bool.self, forKey: .keepDisplayAwake) ?? false
         self.voiceAudioKeepAliveEnabled = try container.decodeIfPresent(Bool.self, forKey: .voiceAudioKeepAliveEnabled)
             ?? false
         self.voiceAutoEndEnabled = try container.decodeIfPresent(Bool.self, forKey: .voiceAutoEndEnabled) ?? false

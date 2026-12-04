@@ -3,6 +3,7 @@ import AVFoundation
 import CoreAudio
 import Foundation
 import HeyCodexKit
+import IOKit.pwr_mgt
 
 /// Owns the local wake-word listener. The production path is deliberately
 /// small: bundled Hey Codex detects locally, then posts one configured Voice
@@ -63,6 +64,7 @@ final class AppController {
     private var voiceWindowHandoffUntil: ContinuousClock.Instant?
     private(set) var availableUpdate: (version: String, url: URL)?
     var onUpdateStatus: ((UpdateStatus) -> Void)?
+    private var idleDisplayAssertion: IOPMAssertionID = 0
     private var audio: AudioCapture?
     private var wake: WakeWordEngineHolder?
 
@@ -1104,6 +1106,43 @@ final class AppController {
         sawManualVoicePanel = false
         syncVoiceAutoEnd()
         syncVoiceAudioKeepAlive()
+    }
+
+    func setKeepDisplayAwake(_ enabled: Bool) throws {
+        var updated = settings
+        updated.keepDisplayAwake = enabled
+        try SettingsStore().save(updated)
+        settings = updated
+        syncIdleDisplayAssertion()
+        if enabled, idleDisplayAssertion == 0 {
+            throw ValidationError("macOS could not apply the keep-awake request.")
+        }
+    }
+
+    func syncIdleDisplayAssertion() {
+        guard settings.keepDisplayAwake else {
+            releaseIdleDisplayAssertion()
+            return
+        }
+        guard idleDisplayAssertion == 0 else { return }
+        var assertion: IOPMAssertionID = 0
+        let result = IOPMAssertionCreateWithName(
+            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            "Hey Codex keep display awake" as CFString,
+            &assertion
+        )
+        if result == kIOReturnSuccess {
+            idleDisplayAssertion = assertion
+        } else {
+            Log.launch.error("Could not keep the display awake: \(result)")
+        }
+    }
+
+    func releaseIdleDisplayAssertion() {
+        guard idleDisplayAssertion != 0 else { return }
+        IOPMAssertionRelease(idleDisplayAssertion)
+        idleDisplayAssertion = 0
     }
 
     func setShowVoiceChatWindow(_ enabled: Bool) throws {

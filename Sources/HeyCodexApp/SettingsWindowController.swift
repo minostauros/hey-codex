@@ -24,6 +24,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let autoEndSeconds = NSTextField(string: "5")
     private let autoEndVoice = NSButton(checkboxWithTitle: "End Voice after silence",
                                         target: nil, action: nil)
+    private let keepDisplayAwake = NSButton(checkboxWithTitle: "Keep the display awake while Hey Codex runs",
+                                            target: nil, action: nil)
     private let autoUpdates = NSButton(checkboxWithTitle: "Check for updates automatically",
                                        target: nil, action: nil)
     private let inputDevice = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -174,6 +176,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         root.addArrangedSubview(rule())
 
+        root.addArrangedSubview(sectionHeader("Display"))
+        keepDisplayAwake.target = self
+        keepDisplayAwake.action = #selector(saveKeepDisplayAwake)
+        root.addArrangedSubview(keepDisplayAwake)
+        root.addArrangedSubview(hint("Asks macOS to prevent idle display sleep until you turn this off or quit Hey Codex. Managed screen saver rules and manual lock still apply."))
+
+        root.addArrangedSubview(rule())
+
         // Sensitivity ------------------------------------------------------
         root.addArrangedSubview(sectionHeader("Wake sensitivity"))
         sensitivity.addItems(withTitles: ["Balanced", "More sensitive", "Maximum sensitivity"])
@@ -214,6 +224,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         chatGPTMicKeepAlive.state = controller.settings.voiceKeepAliveForChatGPTInput ? .on : .off
         autoEndVoice.state = controller.settings.voiceAutoEndEnabled ? .on : .off
         autoEndSeconds.stringValue = String(controller.settings.voiceAutoEndSilenceSeconds)
+        keepDisplayAwake.state = controller.settings.keepDisplayAwake ? .on : .off
         autoUpdates.state = controller.settings.automaticUpdateChecks ? .on : .off
         reloadInputDevices()
         notice.stringValue = ""
@@ -277,6 +288,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             notice.stringValue = "Saved. Listening restarted on \(controller.activeInputName ?? "the new microphone")."
             reloadInputDevices()
         } catch { show(error.localizedDescription) }
+    }
+
+    @objc private func saveKeepDisplayAwake() {
+        do {
+            try controller.setKeepDisplayAwake(keepDisplayAwake.state == .on)
+            notice.stringValue = ""
+        } catch {
+            keepDisplayAwake.state = controller.settings.keepDisplayAwake ? .on : .off
+            show(error.localizedDescription)
+        }
     }
 
     @objc private func saveVoiceChatWindow() {

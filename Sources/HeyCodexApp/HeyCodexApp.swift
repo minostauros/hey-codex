@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
 
     func applicationWillTerminate(_ notification: Notification) {
+        controller.releaseIdleDisplayAssertion()
         controller.stopListening()
     }
 
@@ -56,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         controller.onStatusChange = { [weak self] in self?.refreshMenu() }
         beginLaunchFlow()
+        controller.syncIdleDisplayAssertion()
         refreshMenu()
         controller.checkForUpdates(userInitiated: false)
         controller.configureLoginItemOnce()

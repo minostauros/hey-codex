@@ -37,6 +37,8 @@ Everything else lives in the menu bar icon: change your phrase, adjust sensitivi
 
 Once setup is done, Hey Codex starts itself when you log in, since it cannot hear you while it is not running. Turn that off from **Start at Login** in the menu, or in System Settings under General, Login Items.
 
+**Keep the display awake while Hey Codex runs** requests a macOS idle-display assertion until you turn the option off or quit the app. It is off by default. This can postpone idle display sleep and screen saver activation where macOS honors the request. Managed screen saver settings and manual lock still apply.
+
 Enable **Open and maximize the Voice chat window** in Hey Codex Settings to open the newly created Voice conversation and maximize its window when one new local chat can be identified. If the chat is saved only when Voice ends, it opens then.
 
 **Keep audio output awake during Voice** also covers manually opened floating Voice panels once panel detection has been verified. **End Voice after silence** is off by default. The silence duration is configurable and defaults to 5 seconds. It needs macOS system audio permission, measures the microphone and ChatGPT audio locally, and checks local ChatGPT history for a completed reply and any active work. If the reply cannot be verified, the call stays open. Hey Codex uses the accessible Stop Voice control or reads the **End Active Voice Chat** shortcut directly from ChatGPT desktop’s keyboard settings. Assign that shortcut in ChatGPT to enable this fallback for calls started inside a chat. A confirmed floating Voice call opened by Hey Codex can also be ended with its Voice toggle.
