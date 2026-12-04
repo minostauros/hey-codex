@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// the first one happens while the grant does not yet apply to this build, the
     /// user is left with no way forward at all.
     private var wasAccessibilityTrusted = AXIsProcessTrusted()
+    static let setupRelaunchArgument = "--reopen-permission-setup"
     static let accessibilityRelaunchArgument = "--relaunched-after-accessibility-grant"
     private let menu = NSMenu()
 
@@ -66,14 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Discovery is handled by the status item carrying readable text, which
         // works regardless of activation state. Programmatically opening the
         // menu at launch does not, so it is not relied on.
-        if didRelaunchForAccessibility {
+        if didRelaunchForAccessibility || CommandLine.arguments.contains(Self.setupRelaunchArgument) {
             // Came back from the automatic post-grant relaunch: pick the flow up
             // where it left off rather than leaving a blank menu bar.
             showSetup(startAt: .permissions)
         } else if controller.needsFirstRunSetup {
-            // Open on the first unfinished step. Permissions carry over a
-            // reinstall, so a returning user should land on the test, not be
-            // walked through the welcome text again.
+            // Returning users can review optional permissions before testing.
             showSetup(startAt: SetupWindowController.startingPage(for: controller))
         }
     }

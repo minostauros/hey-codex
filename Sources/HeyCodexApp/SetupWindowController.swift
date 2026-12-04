@@ -5,7 +5,7 @@ import HeyCodexKit
 ///
 /// 1. What this is, and why an always-listening app is safe. This is the page
 ///    that earns the microphone permission, and a menu could not carry it.
-/// 2. Microphone and Accessibility permissions, with live status.
+/// 2. Required permissions and optional Screen Recording, with live status.
 /// 3. A test of the Voice hotkey read from ChatGPT.
 ///
 /// Reopenable from the menu on purpose. Permissions get revoked and hotkeys get
@@ -37,6 +37,8 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
                                        reason: "So it can hear your phrase. Audio is processed here and never leaves your Mac.")
     private let axRow = PermissionRow(title: "Accessibility",
                                       reason: "So it can press the ChatGPT Voice hotkey on your behalf. That is all it does with this.")
+    private let screenRow = PermissionRow(title: "Screen Recording (optional)",
+                                          reason: "Finds the Voice button in a forked chat.")
     private let permissionsStack = NSStackView()
     private var isTesting = false
     private let voiceShortcutStatus = NSTextField(wrappingLabelWithString: "")
@@ -49,9 +51,9 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     private let restartButton = NSButton(title: "Restart Hey Codex",
                                         target: nil, action: nil)
 
-    /// Returning users can go directly to the hotkey test.
+    /// Returning users can review all permissions before testing again.
     static func startingPage(for controller: AppController) -> Page {
-        controller.setupState.isComplete ? .test : .welcome
+        controller.setupState.isComplete ? .permissions : .welcome
     }
 
     init(controller: AppController, startAt page: Page = .welcome, finished: @escaping () -> Void) {
@@ -109,6 +111,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         permissionsStack.spacing = 12
         permissionsStack.addArrangedSubview(micRow.view)
         permissionsStack.addArrangedSubview(axRow.view)
+        permissionsStack.addArrangedSubview(screenRow.view)
         restartButton.bezelStyle = .rounded
         restartButton.target = self
         restartButton.action = #selector(restartToPickUpPermissions)
@@ -121,6 +124,10 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
             } else {
                 self.grantAccessibility()
             }
+        }
+        screenRow.onAction = { [weak self] in
+            self?.controller.requestScreenRecordingPermission()
+            self?.refreshPermissionRows()
         }
         root.addArrangedSubview(permissionsStack)
 
@@ -205,7 +212,10 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     private func renderPermissions() {
         progressLabel.stringValue = "STEP 2 OF 3"
         heading.stringValue = "macOS permissions"
-        setBody("Allow Microphone and Accessibility to continue.")
+        setBody("""
+            Allow Microphone and Accessibility to continue. Screen Recording is needed when \
+            you start Voice inside a forked chat.
+            """)
         permissionsStack.isHidden = false
         voiceShortcutStatus.isHidden = true
         refreshPermissionRows()
@@ -258,7 +268,8 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
 
     /// Restart so a fresh process reads the permissions macOS has recorded.
     @objc private func restartToPickUpPermissions() {
-        controller.relaunch(reason: AppDelegate.accessibilityRelaunchArgument)
+        controller.relaunch(reason: controller.setupState.isComplete
+                             ? AppDelegate.setupRelaunchArgument : AppDelegate.accessibilityRelaunchArgument)
     }
 
     private func refreshPermissionRows() {
@@ -276,8 +287,10 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
             // button sends them to the pane instead of pretending otherwise.
             axRow.setGranted(false, actionTitle: controller.accessibilityGrantIsStale ? "Open Settings" : "Allow")
         }
+        let screenGranted = controller.hasScreenRecordingPermission
+        screenRow.setGranted(screenGranted)
         primary.isEnabled = controller.setupState.isComplete
-        restartButton.isHidden = controller.setupState.isComplete
+        restartButton.isHidden = controller.setupState.isComplete && screenGranted
         // Runs on every poll tick, not just when the page first renders, so the
         // guidance updates the moment the state does - e.g. the instant a
         // relaunch reveals the grant is stuck rather than only telling the
@@ -318,7 +331,8 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
                 Hey Codex restarts when macOS applies the permission.
                 """
         case .ready:
-            return ""
+            return controller.hasScreenRecordingPermission ? ""
+                : "If macOS asks you to quit and reopen after allowing Screen Recording, use Restart Hey Codex."
         }
     }
 

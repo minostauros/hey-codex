@@ -63,6 +63,11 @@ let package = Package(
                 "SetupWindowController.swift",
                 "WakePhraseEnrollmentWindowController.swift",
                 "VoiceAudioKeepAlive.swift",
+                "VoiceChatLookup.swift",
+                "VoiceChatPresentation.swift",
+                "VoiceContextFork.swift",
+                "VoiceOutputTap.swift",
+                "VoiceStartMatcher.swift",
                 "WakeWordEngineHolder.swift"
             ]
         ),

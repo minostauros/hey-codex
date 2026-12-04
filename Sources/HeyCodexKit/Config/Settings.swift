@@ -32,6 +32,10 @@ public struct Settings: Codable, Equatable, Sendable {
     /// "this ChatGPT build does not expose the signal", so it does not try.
     public var voicePanelDetectionProven: Bool
     public var voiceAudioKeepAliveEnabled: Bool
+    /// Opt-in source for a fresh contextual Voice chat on each wake.
+    public var voiceContextSourceID: UUID?
+    public var startVoiceFromContextFork: Bool
+    public var showVoiceChatWindow: Bool
     /// Whether Hey Codex may ask GitHub for the latest release version. This is
     /// the only network request the app ever makes, and it is the only setting
     /// that turns any network access on or off.
@@ -60,6 +64,9 @@ public struct Settings: Codable, Equatable, Sendable {
                 voiceShortcutSetupCompleted: Bool = false,
                 voicePanelDetectionProven: Bool = false,
                 voiceAudioKeepAliveEnabled: Bool = false,
+                voiceContextSourceID: UUID? = nil,
+                startVoiceFromContextFork: Bool = false,
+                showVoiceChatWindow: Bool = false,
                 automaticUpdateChecks: Bool = true,
                 inputDeviceUID: String? = nil,
                 inputDeviceName: String? = nil,
@@ -79,6 +86,9 @@ public struct Settings: Codable, Equatable, Sendable {
         self.voiceShortcutSetupCompleted = voiceShortcutSetupCompleted
         self.voicePanelDetectionProven = voicePanelDetectionProven
         self.voiceAudioKeepAliveEnabled = voiceAudioKeepAliveEnabled
+        self.voiceContextSourceID = voiceContextSourceID
+        self.startVoiceFromContextFork = startVoiceFromContextFork
+        self.showVoiceChatWindow = showVoiceChatWindow
         self.automaticUpdateChecks = automaticUpdateChecks
         self.inputDeviceUID = inputDeviceUID
         self.inputDeviceName = inputDeviceName
@@ -115,6 +125,10 @@ public struct Settings: Codable, Equatable, Sendable {
         self.voicePanelDetectionProven = try container.decodeIfPresent(Bool.self, forKey: .voicePanelDetectionProven)
             ?? false
         self.voiceAudioKeepAliveEnabled = try container.decodeIfPresent(Bool.self, forKey: .voiceAudioKeepAliveEnabled)
+            ?? false
+        self.voiceContextSourceID = try container.decodeIfPresent(UUID.self, forKey: .voiceContextSourceID)
+        self.startVoiceFromContextFork = try container.decodeIfPresent(Bool.self, forKey: .startVoiceFromContextFork) ?? false
+        self.showVoiceChatWindow = try container.decodeIfPresent(Bool.self, forKey: .showVoiceChatWindow)
             ?? false
         self.automaticUpdateChecks = try container.decodeIfPresent(Bool.self, forKey: .automaticUpdateChecks)
             ?? true

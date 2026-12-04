@@ -13,8 +13,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let startShortcutLabel = NSTextField(wrappingLabelWithString: "")
     private let endShortcutLabel = NSTextField(wrappingLabelWithString: "")
     private let sensitivity = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let showVoiceChatWindow = NSButton(checkboxWithTitle: "Open and maximize the Voice chat window",
+                                               target: nil, action: nil)
     private let voiceAudioKeepAlive = NSButton(checkboxWithTitle: "Keep audio output awake during Voice",
                                                target: nil, action: nil)
+    private let contextFork = NSButton(checkboxWithTitle: "Start Voice in a fork of a source chat", target: nil, action: nil)
+    private let contextSource = NSTextField(string: "")
     private let autoUpdates = NSButton(checkboxWithTitle: "Check for updates automatically",
                                        target: nil, action: nil)
     private let inputDevice = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -121,14 +125,30 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             label.preferredMaxLayoutWidth = 470
         }
         root.addArrangedSubview(startShortcutLabel)
-        root.addArrangedSubview(hint("Opens Voice when you say the wake phrase."))
+        root.addArrangedSubview(hint("Opens Voice when you say the wake phrase. Context forks use the waveform button."))
         root.addArrangedSubview(endShortcutLabel)
         root.addArrangedSubview(hint("Ends an active voice call from the ChatGPT app."))
+        showVoiceChatWindow.target = self
+        showVoiceChatWindow.action = #selector(saveVoiceChatWindow)
+        root.addArrangedSubview(showVoiceChatWindow)
         voiceAudioKeepAlive.target = self
         voiceAudioKeepAlive.action = #selector(saveVoiceAudioKeepAlive)
         root.addArrangedSubview(voiceAudioKeepAlive)
         root.addArrangedSubview(hint("Plays a low-level tone through your Mac’s current sound output during a Voice chat started by your wake phrase."))
-
+        contextFork.target = self
+        contextFork.action = #selector(saveContextFork)
+        root.addArrangedSubview(contextFork)
+        contextSource.placeholderString = "codex://threads/…"
+        contextSource.setAccessibilityLabel("Source chat link")
+        contextSource.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        contextSource.target = self
+        contextSource.action = #selector(saveContextFork)
+        let sourceRow = NSStackView(views: [contextSource, NSButton(title: "Save source", target: self,
+                                                                   action: #selector(saveContextFork))])
+        sourceRow.orientation = .horizontal
+        sourceRow.spacing = 8
+        root.addArrangedSubview(sourceRow)
+        root.addArrangedSubview(hint("Paste a local Codex chat link. Screen Recording access is needed to find the Voice button."))
         root.addArrangedSubview(rule())
 
         // Sensitivity ------------------------------------------------------
@@ -153,7 +173,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         // Privacy ----------------------------------------------------------
         root.addArrangedSubview(sectionHeader("Privacy"))
         root.addArrangedSubview(body("Everything you say is processed here on your Mac. By default, none of it is recorded, stored, or sent anywhere."))
-        root.addArrangedSubview(hint("It uses the microphone to hear your phrase and Accessibility to press the hotkey. That is the whole list."))
+        root.addArrangedSubview(hint("Microphone access detects the wake phrase. Accessibility presses shortcuts. The optional context fork uses Screen Recording to find the Voice button."))
 
         notice.font = .systemFont(ofSize: 12, weight: .medium)
         notice.maximumNumberOfLines = 0
@@ -164,7 +184,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         refreshVoiceShortcuts()
         sensitivity.selectItem(at: sensitivityIndex(for: controller.settings.wakeKeywordsThreshold))
         phraseValue.stringValue = "“\(controller.settings.wakePhrase)”"
+        showVoiceChatWindow.state = controller.settings.showVoiceChatWindow ? .on : .off
         voiceAudioKeepAlive.state = controller.settings.voiceAudioKeepAliveEnabled ? .on : .off
+        contextFork.state = controller.settings.startVoiceFromContextFork ? .on : .off
+        contextSource.stringValue = controller.settings.voiceContextSourceID.map { "codex://threads/\($0.uuidString.lowercased())" } ?? ""
         autoUpdates.state = controller.settings.automaticUpdateChecks ? .on : .off
         reloadInputDevices()
         notice.stringValue = ""
@@ -228,6 +251,34 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             notice.stringValue = "Saved. Listening restarted on \(controller.activeInputName ?? "the new microphone")."
             reloadInputDevices()
         } catch { show(error.localizedDescription) }
+    }
+
+    @objc private func saveVoiceChatWindow() {
+        do {
+            try controller.setShowVoiceChatWindow(showVoiceChatWindow.state == .on)
+            notice.stringValue = ""
+        } catch {
+            showVoiceChatWindow.state = controller.settings.showVoiceChatWindow ? .on : .off
+            show(error.localizedDescription)
+        }
+    }
+
+    @objc private func saveContextFork() {
+        let enabled = contextFork.state == .on
+        let source = contextSource.stringValue
+        do {
+            try controller.setVoiceContextFork(enabled: enabled, source: source)
+            if enabled, !controller.hasScreenRecordingPermission {
+                controller.requestScreenRecordingPermission()
+                notice.textColor = .labelColor
+                notice.stringValue = "Allow Hey Codex under Screen Recording, then reopen the app if macOS asks."
+            } else {
+                notice.stringValue = ""
+            }
+        } catch {
+            contextFork.state = controller.settings.startVoiceFromContextFork ? .on : .off
+            show(error.localizedDescription)
+        }
     }
 
     @objc private func saveVoiceAudioKeepAlive() {

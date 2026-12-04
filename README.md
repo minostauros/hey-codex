@@ -29,13 +29,17 @@ Choose **Test Wake Phrase Without Starting Voice** in the menu to count detectio
 
 ## Setup
 
-It needs two permissions: Microphone, so it can hear you, and Accessibility, so it can press the hotkey. Grant Accessibility and the app restarts itself to pick it up.
+Setup checks Microphone and Accessibility and includes an optional Screen Recording permission for finding the waveform button in a forked chat. Grant Accessibility and the app restarts itself to pick it up.
 
 The **ChatGPT Voice Shortcuts** section in Hey Codex Settings shows the start and end shortcuts read from ChatGPT and explains when each is used.
 
 Everything else lives in the menu bar icon: change your phrase, adjust sensitivity, or reopen setup from **Setup & Diagnostics**.
 
 Once setup is done, Hey Codex starts itself when you log in, since it cannot hear you while it is not running. Turn that off from **Start at Login** in the menu, or in System Settings under General, Login Items.
+
+Enable **Open and maximize the Voice chat window** in Hey Codex Settings to open the newly created Voice conversation and maximize its window when one new local chat can be identified. If the chat is saved only when Voice ends, it opens then.
+
+To inherit a conversation’s context, turn on **Start Voice in a fork of a source chat** and enter a local Codex chat link. Hey Codex opens a new fork on each wake and checks the composer for the waveform button. This needs Screen Recording permission and an unlocked desktop with an active display. If the screen is unavailable or Hey Codex cannot find the Voice button, it uses the ChatGPT Voice hotkey. The source link stays in your local settings.
 
 To end a Voice session, just tell ChatGPT Voice directly with anything like "Close this voice session" and it will do it. Hey Codex will notice and start listening again on its own. While an active Voice session is open, this tool stops listening, so your wake phrase does nothing.
 
