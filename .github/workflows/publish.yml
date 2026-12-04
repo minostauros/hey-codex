@@ -1,0 +1,130 @@
+name: Publish Hey Codex
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version from scripts/Info.plist (for example, 0.3.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-hey-codex
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate release version
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Enter a version such as 0.3.0."
+            exit 1
+          fi
+          actual="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' scripts/Info.plist)"
+          if [[ "$VERSION" != "$actual" ]]; then
+            echo "::error::The release version must match scripts/Info.plist ($actual)."
+            exit 1
+          fi
+
+      - name: Fetch speech dependencies and run tests
+        run: |
+          ./scripts/fetch-sherpa.sh
+          ./scripts/fetch-models.sh
+          swift test
+
+      - name: Build, sign, and package the app
+        env:
+          SIGNING_P12: ${{ secrets.HEYCODEX_SIGNING_P12 }}
+          SIGNING_PASSWORD: ${{ secrets.HEYCODEX_SIGNING_PASSWORD }}
+        run: |
+          if [[ -z "$SIGNING_P12" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "::error::Configure HEYCODEX_SIGNING_P12 and HEYCODEX_SIGNING_PASSWORD in Actions secrets."
+            exit 1
+          fi
+          umask 077
+          certificate="$RUNNER_TEMP/heycodex-signing.p12"
+          keychain="$RUNNER_TEMP/heycodex-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -f "$certificate"' EXIT
+          printf '%s' "$SIGNING_P12" | base64 --decode > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          unset SIGNING_P12 SIGNING_PASSWORD
+
+          identity="$(security find-identity -p codesigning "$keychain" | awk '/^[[:space:]]+1\)/ {print $2; exit}')"
+          if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
+            echo "::error::The PKCS#12 does not contain a code-signing identity."
+            exit 1
+          fi
+          HEYCODEX_SIGN_ID="$identity" ./scripts/build-signed-local.sh
+
+          app="dist/HeyCodex.app"
+          if [[ "$(lipo -archs "$app/Contents/MacOS/HeyCodex")" != arm64 ]]; then
+            echo "::error::Expected an Apple Silicon release."
+            exit 1
+          fi
+          signature="$(codesign --display --verbose=4 "$app" 2>&1)"
+          if [[ "$signature" == *Signature=adhoc* ]]; then
+            echo "::error::The release must use the configured signing certificate."
+            exit 1
+          fi
+          swift run -c release hey-codex-selftest bundle-models "$app"
+          ./scripts/make-release.sh
+          (cd dist && shasum -a 256 "HeyCodex-$VERSION.zip" > "HeyCodex-$VERSION.zip.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-heycodex
+          path: |
+            dist/HeyCodex-${{ inputs.version }}.zip
+            dist/HeyCodex-${{ inputs.version }}.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-heycodex
+          path: dist
+
+      - name: Publish on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $tag already exists."
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::Tag $tag already exists. Use a new release version."
+            exit 1
+          fi
+          (cd dist && sha256sum -c "HeyCodex-$VERSION.zip.sha256")
+          gh release create "$tag" \
+            "dist/HeyCodex-$VERSION.zip" "dist/HeyCodex-$VERSION.zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Hey Codex $VERSION" --generate-notes

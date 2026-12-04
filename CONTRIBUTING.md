@@ -13,6 +13,14 @@ swift run hey-codex-selftest all
 
 Use `./scripts/build-release.sh` to make a self-contained `dist/HeyCodex.app`. It embeds the models; do not distribute a bundle containing a source-checkout model symlink.
 
+## Publishing a release
+
+1. Update `CFBundleShortVersionString` in `scripts/Info.plist` and push the release commit to `main`.
+2. In GitHub Actions, open **Publish Hey Codex**, choose **Run workflow**, and enter the same version without the `v` prefix.
+3. The workflow tests, signs, and packages the Apple Silicon app. On success it publishes the matching GitHub release with the ZIP and its SHA-256 checksum.
+
+Publishing requires the Actions secrets `HEYCODEX_SIGNING_P12` (base64-encoded PKCS#12) and `HEYCODEX_SIGNING_PASSWORD`. Keep a private backup and reuse the same certificate across releases. Self-signed builds are unnotarized.
+
 ## Product invariants
 
 - All wake-word processing and enrollment remain local.
