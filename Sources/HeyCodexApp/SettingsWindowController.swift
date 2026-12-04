@@ -21,6 +21,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let contextSource = NSTextField(string: "")
     private let chatGPTMicKeepAlive = NSButton(checkboxWithTitle: "Keep audio awake while ChatGPT uses the microphone",
                                               target: nil, action: nil)
+    private let autoEndSeconds = NSTextField(string: "5")
+    private let autoEndVoice = NSButton(checkboxWithTitle: "End Voice after silence",
+                                        target: nil, action: nil)
     private let autoUpdates = NSButton(checkboxWithTitle: "Check for updates automatically",
                                        target: nil, action: nil)
     private let inputDevice = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -129,7 +132,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         root.addArrangedSubview(startShortcutLabel)
         root.addArrangedSubview(hint("Opens Voice when you say the wake phrase. Context forks use the waveform button."))
         root.addArrangedSubview(endShortcutLabel)
-        root.addArrangedSubview(hint("Ends an active voice call from the ChatGPT app."))
+        root.addArrangedSubview(hint("Ends the active call after silence when Hey Codex cannot press Stop Voice."))
         showVoiceChatWindow.target = self
         showVoiceChatWindow.action = #selector(saveVoiceChatWindow)
         root.addArrangedSubview(showVoiceChatWindow)
@@ -154,6 +157,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         sourceRow.spacing = 8
         root.addArrangedSubview(sourceRow)
         root.addArrangedSubview(hint("Paste a local Codex chat link. Screen Recording access is needed to find the Voice button."))
+        autoEndVoice.target = self
+        autoEndVoice.action = #selector(saveVoiceAutoEnd)
+        root.addArrangedSubview(autoEndVoice)
+        autoEndSeconds.setAccessibilityLabel("Voice silence duration in seconds")
+        autoEndSeconds.alignment = .center
+        autoEndSeconds.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        autoEndSeconds.target = self
+        autoEndSeconds.action = #selector(saveVoiceAutoEnd)
+        let autoEndRow = NSStackView(views: [autoEndSeconds, NSTextField(labelWithString: "seconds of silence"),
+                                           NSButton(title: "Save", target: self, action: #selector(saveVoiceAutoEnd))])
+        autoEndRow.orientation = .horizontal
+        autoEndRow.spacing = 8
+        root.addArrangedSubview(autoEndRow)
+        root.addArrangedSubview(hint("Waits for ChatGPT to finish replying and for both sides to be quiet. Requires system audio access."))
+
         root.addArrangedSubview(rule())
 
         // Sensitivity ------------------------------------------------------
@@ -194,6 +212,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         contextFork.state = controller.settings.startVoiceFromContextFork ? .on : .off
         contextSource.stringValue = controller.settings.voiceContextSourceID.map { "codex://threads/\($0.uuidString.lowercased())" } ?? ""
         chatGPTMicKeepAlive.state = controller.settings.voiceKeepAliveForChatGPTInput ? .on : .off
+        autoEndVoice.state = controller.settings.voiceAutoEndEnabled ? .on : .off
+        autoEndSeconds.stringValue = String(controller.settings.voiceAutoEndSilenceSeconds)
         autoUpdates.state = controller.settings.automaticUpdateChecks ? .on : .off
         reloadInputDevices()
         notice.stringValue = ""
@@ -293,6 +313,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             notice.stringValue = ""
         } catch {
             chatGPTMicKeepAlive.state = controller.settings.voiceKeepAliveForChatGPTInput ? .on : .off
+            show(error.localizedDescription)
+        }
+    }
+
+    @objc private func saveVoiceAutoEnd() {
+        do {
+            try controller.setVoiceAutoEnd(autoEndVoice.state == .on, seconds: autoEndSeconds.stringValue)
+            notice.stringValue = ""
+        } catch {
+            autoEndVoice.state = controller.settings.voiceAutoEndEnabled ? .on : .off
             show(error.localizedDescription)
         }
     }

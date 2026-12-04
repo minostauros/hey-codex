@@ -34,6 +34,8 @@ final class CodexSettingsTests: XCTestCase {
             "wakePhrase":"Hey Codex"}
             """
         let settings = try JSONDecoder().decode(Settings.self, from: Data(legacy.utf8))
+        XCTAssertFalse(settings.voiceAutoEndEnabled)
+        XCTAssertEqual(settings.voiceAutoEndSilenceSeconds, 5)
         XCTAssertFalse(settings.startVoiceFromContextFork)
         XCTAssertNil(settings.voiceContextSourceID)
         XCTAssertFalse(settings.voiceKeepAliveForChatGPTInput)
@@ -55,6 +57,8 @@ final class CodexSettingsTests: XCTestCase {
         settings.voiceShortcutSetupCompleted = true
         settings.voiceAudioKeepAliveEnabled = true
         settings.showVoiceChatWindow = true
+        settings.voiceAutoEndEnabled = true
+        settings.voiceAutoEndSilenceSeconds = 12
         settings.startVoiceFromContextFork = true
         settings.voiceContextSourceID = UUID()
         settings.voiceKeepAliveForChatGPTInput = true
@@ -65,6 +69,8 @@ final class CodexSettingsTests: XCTestCase {
         XCTAssertTrue(store.load().voiceShortcutSetupCompleted)
         XCTAssertTrue(store.load().voiceAudioKeepAliveEnabled)
         XCTAssertTrue(store.load().showVoiceChatWindow)
+        XCTAssertTrue(store.load().voiceAutoEndEnabled)
+        XCTAssertEqual(store.load().voiceAutoEndSilenceSeconds, 12)
         XCTAssertTrue(store.load().startVoiceFromContextFork)
         XCTAssertEqual(store.load().voiceContextSourceID, settings.voiceContextSourceID)
         XCTAssertTrue(store.load().voiceKeepAliveForChatGPTInput)

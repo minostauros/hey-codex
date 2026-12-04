@@ -42,6 +42,13 @@ final class AppController {
     private var voiceUsesMicrophoneMarker = false
     private var contextVoiceLaunched = false
     private var chatGPTInputKeepAliveActive = false
+    private let voiceSilence = VoiceSilenceMonitor()
+    private let voiceReplyHistory = VoiceReplyHistory()
+    private var voiceHistoryThreadID: String?
+    private var voiceSessionObservedAt: Date?
+    private var loggedWaitingForReply = false
+    private let voiceOutputTap = VoiceOutputTap()
+    private var attemptedVoiceAutoEnd = false
     private let voiceAudioKeepAlive = VoiceAudioKeepAlive()
     private var wakeOpenedVoice = false
     private let voicePresentation = VoiceChatPresentation()
@@ -330,6 +337,7 @@ final class AppController {
         let wakeModel = modelsDirectory.appendingPathComponent("sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01")
         let launchSettings = settings
         let activation = activation
+        let silence = voiceSilence
         do {
             // An enrolled phrase wins over the bundled one. Enrollment derives
             // its keyword from the tokens the model actually emits for this
@@ -343,6 +351,7 @@ final class AppController {
                 keywordsScore: launchSettings.wakeKeywordsScore))
             let mic = try AudioCapture(preferredUID: launchSettings.inputDeviceUID,
                                        onFrame: { [weak self] frame in
+                silence.observeMicrophone(frame)
                 // Only one phrase exists. Ending a Voice session is ChatGPT's
                 // own job - its panel closes itself, and the panel watch re-arms
                 // this helper when it does. A wake heard while Voice is already
@@ -748,6 +757,7 @@ final class AppController {
                 if usingMic || self.voicePresentation.isVoiceInMainWindow || visiblePanel {
                     self.voicePresentationTask = nil
                     self.contextVoiceLaunched = true
+                    self.voiceHistoryThreadID = child
                     self.voiceUsesMicrophoneMarker = usingMic
                     if !visiblePanel { self.lastMainWindowVoiceSeen = .now }
                     if visiblePanel, self.trust.observedPanel() { self.persistDetectionProven(true) }
@@ -899,7 +909,9 @@ final class AppController {
         guard trust.isProven || lastMainWindowVoiceSeen != nil else { return }
         if !voiceSessionConfirmed {
             voiceSessionConfirmed = true
+            voiceSessionObservedAt = .now
             syncVoiceAudioKeepAlive()
+            syncVoiceAutoEnd()
         }
         panelWatch?.invalidate()
         panelWatch = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
@@ -914,15 +926,18 @@ final class AppController {
         }
         if let handoff = voiceWindowHandoffUntil, ContinuousClock.now < handoff { return }
         if panel.isPanelVisible() {
+            checkVoiceAutoEnd(panelVisible: true)
             return
         }
         if voiceUsesMicrophoneMarker, VoiceOutputTap.isChatGPTUsingMicrophone() {
             lastMainWindowVoiceSeen = .now
+            checkVoiceAutoEnd(panelVisible: false)
             return
         }
         if voiceWindowHandoffUntil != nil || lastMainWindowVoiceSeen != nil {
             if voicePresentation.isVoiceInMainWindow {
                 lastMainWindowVoiceSeen = .now
+                checkVoiceAutoEnd(panelVisible: false)
                 return
             }
             // The composer can be rebuilt briefly while the window changes.
@@ -932,7 +947,7 @@ final class AppController {
     }
 
     private func syncIdleVoiceWatch() {
-        guard isListening, settings.voiceAudioKeepAliveEnabled else {
+        guard isListening, settings.voiceAudioKeepAliveEnabled || settings.voiceAutoEndEnabled else {
             idleVoiceWatch?.invalidate()
             idleVoiceWatch = nil
             sawManualVoicePanel = false
@@ -967,6 +982,52 @@ final class AppController {
         status = .latched
         Log.launch.info("Detected a Voice chat opened outside Hey Codex")
         startPanelWatch()
+    }
+
+    private func syncVoiceAutoEnd() {
+        let enabled = settings.voiceAutoEndEnabled && voiceSessionConfirmed
+        voiceSilence.reset(enabled: enabled)
+        attemptedVoiceAutoEnd = false
+        loggedWaitingForReply = false
+        if enabled {
+            voiceOutputTap.startIfAvailable(monitor: voiceSilence)
+        } else {
+            voiceOutputTap.stop()
+        }
+    }
+
+    private func checkVoiceAutoEnd(panelVisible: Bool) {
+        guard settings.voiceAutoEndEnabled, voiceSessionConfirmed, !attemptedVoiceAutoEnd else { return }
+        voiceOutputTap.startIfAvailable(monitor: voiceSilence)
+        let seconds = settings.voiceAutoEndSilenceSeconds
+        guard voiceSilence.shouldEnd(after: .seconds(seconds)), let voiceSessionObservedAt else { return }
+        guard voiceReplyHistory.hasFinishedReply(threadID: voiceHistoryThreadID,
+                                                 sessionObservedAt: voiceSessionObservedAt,
+                                                 silenceSeconds: seconds) else {
+            if !loggedWaitingForReply {
+                Log.launch.info("Voice remained open while waiting for a confirmed completed reply")
+                loggedWaitingForReply = true
+            }
+            return
+        }
+        // A new utterance may have arrived while reading the history snapshot.
+        guard voiceSilence.shouldEnd(after: .seconds(seconds)) else { return }
+        attemptedVoiceAutoEnd = true
+        if voicePresentation.pressEndVoiceControl() {
+            Log.launch.info("Pressed Stop Voice after \(seconds) seconds of measured silence")
+        } else if voicePresentation.postConfiguredEndVoiceShortcut() {
+            Log.launch.info("Sent ChatGPT End Active Voice Chat shortcut after \(seconds) seconds of measured silence")
+        } else if panelVisible, wakeOpenedVoice, !contextVoiceLaunched, trust.isProven, panel.isPanelVisible() {
+            // This is the same confirmed panel we opened with the toggle. Do
+            // not reuse the toggle for externally opened or inline sessions.
+            postVoiceShortcut { [weak self] result in
+                guard let self, self.voiceSessionConfirmed else { return }
+                self.status = .latched
+                if result.isSuccess { Log.launch.info("Sent Voice close after \(seconds) seconds of measured silence") }
+            }
+        } else {
+            Log.launch.info("\(seconds) seconds of silence detected; no Stop Voice control or usable End Active Voice Chat shortcut was available")
+        }
     }
 
     private func finishVoiceSession() {
@@ -1036,9 +1097,12 @@ final class AppController {
         panelWatch = nil
         wakeOpenedVoice = false
         voiceSessionConfirmed = false
+        voiceSessionObservedAt = nil
+        voiceHistoryThreadID = nil
         voiceUsesMicrophoneMarker = false
         contextVoiceLaunched = false
         sawManualVoicePanel = false
+        syncVoiceAutoEnd()
         syncVoiceAudioKeepAlive()
     }
 
@@ -1082,6 +1146,22 @@ final class AppController {
         settings = updated
         syncIdleVoiceWatch()
         syncVoiceAudioKeepAlive()
+    }
+
+    func setVoiceAutoEnd(_ enabled: Bool, seconds: String) throws {
+        guard let duration = Int(seconds.trimmingCharacters(in: .whitespacesAndNewlines)), duration > 0 else {
+            throw ValidationError("Enter a whole number of seconds greater than zero.")
+        }
+        var updated = settings
+        let changedEnabled = settings.voiceAutoEndEnabled != enabled
+        updated.voiceAutoEndEnabled = enabled
+        updated.voiceAutoEndSilenceSeconds = duration
+        try SettingsStore().save(updated)
+        settings = updated
+        if changedEnabled {
+            syncIdleVoiceWatch()
+            syncVoiceAutoEnd()
+        }
     }
 
     private func syncVoiceAudioKeepAlive() {

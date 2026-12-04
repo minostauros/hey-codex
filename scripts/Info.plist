@@ -22,6 +22,8 @@
     <string>14.4</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Hey Codex measures ChatGPT output while automatic Voice ending is enabled.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Hey Codex listens locally for your chosen wake phrase. Audio stays on this Mac.</string>
 </dict>

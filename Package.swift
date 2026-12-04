@@ -67,6 +67,8 @@ let package = Package(
                 "VoiceChatPresentation.swift",
                 "VoiceContextFork.swift",
                 "VoiceOutputTap.swift",
+                "VoiceReplyHistory.swift",
+                "VoiceSilenceMonitor.swift",
                 "VoiceStartMatcher.swift",
                 "WakeWordEngineHolder.swift"
             ]
