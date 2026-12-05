@@ -15,10 +15,6 @@ struct VoiceChatPresentation {
         return voiceButton(in: [window], matching: Self.endLabels) != nil
     }
 
-    var isChatGPTFrontmost: Bool {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == VoicePanelObserver.chatGPTBundleIdentifier
-    }
-
     func pressEndVoiceControl() -> Bool {
         guard let app = applicationElement(),
               let button = voiceButton(in: elements(app, kAXWindowsAttribute), matching: Self.endLabels)

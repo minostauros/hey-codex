@@ -5,13 +5,16 @@ import Foundation
 public final class SettingsStore {
     private let fileURL: URL
 
+    public static var applicationSupportDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("HeyCodex-Mino", isDirectory: true)
+    }
+
     public init(fileURL: URL) { self.fileURL = fileURL }
 
     public convenience init() {
         let fm = FileManager.default
-        let dir = fm
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("HeyCodex-Mino", isDirectory: true)
+        let dir = Self.applicationSupportDirectory
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let destination = dir.appendingPathComponent("settings.json")
         // Copy, never move, legacy data so an existing upstream install remains

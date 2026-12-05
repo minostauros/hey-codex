@@ -61,7 +61,10 @@ final class WakePhraseEnrollmentWindowController: NSWindowController, NSWindowDe
 
         titleLabel.font = .systemFont(ofSize: 19, weight: .semibold)
         root.addArrangedSubview(titleLabel)
-        root.addArrangedSubview(NSTextField(wrappingLabelWithString: "Type a phrase, then say it three times so Hey Codex learns your voice. Recordings stay on this Mac and are discarded afterward."))
+        let retention = EnrollmentDiagnostics.keepsAudio
+            ? "Enrollment diagnostics are on. The clips and a diagnostic log will be saved on this Mac."
+            : "Enrollment clips are processed in memory on this Mac and discarded after enrollment."
+        root.addArrangedSubview(NSTextField(wrappingLabelWithString: "Type a phrase, then say it three times to tune its detection. \(retention)"))
         let presets = NSPopUpButton(frame: .zero, pullsDown: false)
         presets.addItems(withTitles: WakePhrase.presets)
         presets.addItem(withTitle: "Custom…")

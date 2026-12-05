@@ -1,5 +1,6 @@
 import AppKit
 import HeyCodexKit
+import UniformTypeIdentifiers
 
 private final class SettingsScrollContent: NSView {
     override var isFlipped: Bool { true }
@@ -19,11 +20,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                                                target: nil, action: nil)
     private let contextFork = NSButton(checkboxWithTitle: "Start Voice in a fork of a source chat", target: nil, action: nil)
     private let contextSource = NSTextField(string: "")
-    private let chatGPTMicKeepAlive = NSButton(checkboxWithTitle: "Keep audio awake while ChatGPT uses the microphone",
-                                              target: nil, action: nil)
     private let autoEndSeconds = NSTextField(string: "5")
     private let autoEndVoice = NSButton(checkboxWithTitle: "End Voice after silence",
                                         target: nil, action: nil)
+    private let voiceEndSoundLabel = NSTextField(labelWithString: "")
+    private let resetVoiceEndSound = NSButton(title: "Use ChatGPT Sound", target: nil, action: nil)
     private let keepDisplayAwake = NSButton(checkboxWithTitle: "Keep the display awake while Hey Codex runs",
                                             target: nil, action: nil)
     private let autoUpdates = NSButton(checkboxWithTitle: "Check for updates automatically",
@@ -38,6 +39,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var isReloadingDevices = false
     private let notice = NSTextField(labelWithString: "")
     private let phraseValue = NSTextField(labelWithString: "")
+    private let koreanWakeEnabled = NSButton(checkboxWithTitle: "Use Apple SpeechTranscriber for Korean wake phrases",
+                                             target: nil, action: nil)
+    private let koreanWakePhrase = NSTextField(string: "짱구야")
     /// Set by AppDelegate so Settings opens the same enrollment window the menu
     /// does, rather than a second competing instance.
     var onChangeWakePhrase: (() -> Void)?
@@ -102,12 +106,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         root.addArrangedSubview(sectionHeader("Your wake phrase"))
         phraseValue.font = .systemFont(ofSize: 15, weight: .medium)
         let phraseRow = NSStackView(views: [phraseValue,
-                                            NSButton(title: "Change…", target: self,
+                                            NSButton(title: "Record English Phrase…", target: self,
                                                      action: #selector(changeWakePhrase))])
         phraseRow.orientation = .horizontal
         phraseRow.spacing = 12
         root.addArrangedSubview(phraseRow)
         root.addArrangedSubview(hint("Use anything you like: “Hey Jarvis”, “Hey Computer”, or something only you would say. Two or three words works best, since single words go off by accident."))
+
+        koreanWakeEnabled.target = self
+        koreanWakeEnabled.action = #selector(saveKoreanWakePhrase)
+        root.addArrangedSubview(koreanWakeEnabled)
+        koreanWakePhrase.target = self
+        koreanWakePhrase.action = #selector(saveKoreanWakePhrase)
+        koreanWakePhrase.setAccessibilityLabel("Korean wake phrase")
+        koreanWakePhrase.widthAnchor.constraint(equalToConstant: 210).isActive = true
+        let koreanRow = NSStackView(views: [koreanWakePhrase,
+                                            NSButton(title: "Save Korean Phrase", target: self,
+                                                     action: #selector(saveKoreanWakePhrase))])
+        koreanRow.orientation = .horizontal
+        koreanRow.spacing = 8
+        root.addArrangedSubview(koreanRow)
+        root.addArrangedSubview(hint("Uses on-device Korean speech recognition on macOS 26 or newer."))
 
         root.addArrangedSubview(rule())
 
@@ -141,10 +160,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         voiceAudioKeepAlive.target = self
         voiceAudioKeepAlive.action = #selector(saveVoiceAudioKeepAlive)
         root.addArrangedSubview(voiceAudioKeepAlive)
-        chatGPTMicKeepAlive.target = self
-        chatGPTMicKeepAlive.action = #selector(saveChatGPTMicKeepAlive)
-        root.addArrangedSubview(chatGPTMicKeepAlive)
-        root.addArrangedSubview(hint("Also covers inline Voice and dictation."))
+        root.addArrangedSubview(hint("Starts on wake phrase detection, or when a Voice chat is confirmed in ChatGPT."))
         contextFork.target = self
         contextFork.action = #selector(saveContextFork)
         root.addArrangedSubview(contextFork)
@@ -173,6 +189,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         autoEndRow.spacing = 8
         root.addArrangedSubview(autoEndRow)
         root.addArrangedSubview(hint("Waits for ChatGPT to finish replying and for both sides to be quiet. Requires system audio access."))
+        root.addArrangedSubview(voiceEndSoundLabel)
+        resetVoiceEndSound.target = self
+        resetVoiceEndSound.action = #selector(restoreDefaultVoiceEndSound)
+        let voiceEndSoundRow = NSStackView(views: [NSButton(title: "Choose WAV…", target: self,
+                                                            action: #selector(chooseVoiceEndSound)), resetVoiceEndSound])
+        voiceEndSoundRow.orientation = .horizontal
+        voiceEndSoundRow.spacing = 8
+        root.addArrangedSubview(voiceEndSoundRow)
 
         root.addArrangedSubview(rule())
 
@@ -185,7 +209,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         root.addArrangedSubview(rule())
 
         // Sensitivity ------------------------------------------------------
-        root.addArrangedSubview(sectionHeader("Wake sensitivity"))
+        root.addArrangedSubview(sectionHeader("English wake sensitivity"))
         sensitivity.addItems(withTitles: ["Balanced", "More sensitive", "Maximum sensitivity"])
         sensitivity.target = self
         sensitivity.action = #selector(saveSensitivity)
@@ -199,14 +223,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         autoUpdates.target = self
         autoUpdates.action = #selector(saveAutoUpdates)
         root.addArrangedSubview(autoUpdates)
-        root.addArrangedSubview(hint("Once a day, Hey Codex asks GitHub whether there is a newer version. That is the only network request it ever makes, and switching this off means it makes none at all."))
+        root.addArrangedSubview(hint("Hey Codex can check GitHub for releases once a day. Turning this off stops scheduled checks. You can still check manually."))
 
         root.addArrangedSubview(rule())
 
         // Privacy ----------------------------------------------------------
         root.addArrangedSubview(sectionHeader("Privacy"))
-        root.addArrangedSubview(body("Everything you say is processed here on your Mac. By default, none of it is recorded, stored, or sent anywhere."))
-        root.addArrangedSubview(hint("Microphone access detects the wake phrase. Accessibility presses shortcuts. The optional context fork uses Screen Recording to find the Voice button."))
+        root.addArrangedSubview(body("Hey Codex detects the wake phrase on your Mac. It keeps wake audio and recognition results in memory. If you explicitly enable enrollment diagnostics, English enrollment clips and a log are saved locally."))
+        root.addArrangedSubview(hint("ChatGPT handles the microphone and audio for the Voice call itself. The first use of Korean wake recognition may download Apple’s speech model."))
+        root.addArrangedSubview(hint("Context forks use a local ChatGPT window capture to find the Voice button. Automatic ending measures sound levels and checks session and reply metadata in local ChatGPT history."))
 
         notice.font = .systemFont(ofSize: 12, weight: .medium)
         notice.maximumNumberOfLines = 0
@@ -216,18 +241,34 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func reload() {
         refreshVoiceShortcuts()
         sensitivity.selectItem(at: sensitivityIndex(for: controller.settings.wakeKeywordsThreshold))
-        phraseValue.stringValue = "“\(controller.settings.wakePhrase)”"
+        sensitivity.isEnabled = !controller.settings.useKoreanWakePhrase
+        phraseValue.stringValue = "“\(controller.activeWakePhrase)”"
+        koreanWakeEnabled.state = controller.settings.useKoreanWakePhrase ? .on : .off
+        koreanWakePhrase.stringValue = controller.settings.koreanWakePhrase
         showVoiceChatWindow.state = controller.settings.showVoiceChatWindow ? .on : .off
         voiceAudioKeepAlive.state = controller.settings.voiceAudioKeepAliveEnabled ? .on : .off
         contextFork.state = controller.settings.startVoiceFromContextFork ? .on : .off
         contextSource.stringValue = controller.settings.voiceContextSourceID.map { "codex://threads/\($0.uuidString.lowercased())" } ?? ""
-        chatGPTMicKeepAlive.state = controller.settings.voiceKeepAliveForChatGPTInput ? .on : .off
         autoEndVoice.state = controller.settings.voiceAutoEndEnabled ? .on : .off
         autoEndSeconds.stringValue = String(controller.settings.voiceAutoEndSilenceSeconds)
+        refreshVoiceEndSound()
         keepDisplayAwake.state = controller.settings.keepDisplayAwake ? .on : .off
         autoUpdates.state = controller.settings.automaticUpdateChecks ? .on : .off
         reloadInputDevices()
         notice.stringValue = ""
+    }
+
+    @objc private func saveKoreanWakePhrase() {
+        do {
+            try controller.setKoreanWakePhrase(enabled: koreanWakeEnabled.state == .on,
+                                               phrase: koreanWakePhrase.stringValue)
+            phraseValue.stringValue = "“\(controller.activeWakePhrase)”"
+            sensitivity.isEnabled = !controller.settings.useKoreanWakePhrase
+            notice.stringValue = ""
+        } catch {
+            koreanWakeEnabled.state = controller.settings.useKoreanWakePhrase ? .on : .off
+            show(error.localizedDescription)
+        }
     }
 
     @objc private func changeWakePhrase() { onChangeWakePhrase?() }
@@ -328,16 +369,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    @objc private func saveChatGPTMicKeepAlive() {
-        do {
-            try controller.setChatGPTMicKeepAlive(chatGPTMicKeepAlive.state == .on)
-            notice.stringValue = ""
-        } catch {
-            chatGPTMicKeepAlive.state = controller.settings.voiceKeepAliveForChatGPTInput ? .on : .off
-            show(error.localizedDescription)
-        }
-    }
-
     @objc private func saveVoiceAutoEnd() {
         do {
             try controller.setVoiceAutoEnd(autoEndVoice.state == .on, seconds: autoEndSeconds.stringValue)
@@ -345,6 +376,39 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         } catch {
             autoEndVoice.state = controller.settings.voiceAutoEndEnabled ? .on : .off
             show(error.localizedDescription)
+        }
+    }
+
+    private func refreshVoiceEndSound() {
+        let custom = VoiceEndSound.hasCustomSound
+        voiceEndSoundLabel.stringValue = custom ? "Voice end sound: Custom WAV" : "Voice end sound: ChatGPT default"
+        resetVoiceEndSound.isEnabled = custom
+    }
+
+    @objc private func chooseVoiceEndSound() {
+        guard let window else { return }
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.wav]
+        picker.canChooseDirectories = false
+        picker.prompt = "Use WAV"
+        picker.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = picker.url else { return }
+            do {
+                try VoiceEndSound.setCustomSound(from: url)
+                self.refreshVoiceEndSound()
+            } catch {
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
+        }
+    }
+
+    @objc private func restoreDefaultVoiceEndSound() {
+        guard let window else { return }
+        do {
+            try VoiceEndSound.clearCustomSound()
+            refreshVoiceEndSound()
+        } catch {
+            NSAlert(error: error).beginSheetModal(for: window)
         }
     }
 
@@ -364,7 +428,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             notice.textColor = .systemGreen
             notice.stringValue = autoUpdates.state == .on
                 ? "Saved. Hey Codex will check for new versions once a day."
-                : "Saved. Update checks are off, so Hey Codex will not touch the network at all."
+                : "Saved. Scheduled GitHub update checks are off."
         } catch { show(error.localizedDescription) }
     }
 

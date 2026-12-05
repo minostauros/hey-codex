@@ -38,7 +38,7 @@ struct VoiceContextFork {
         return nil
     }
 
-    func pressVoiceButton() async -> Bool {
+    func pressVoiceButton(beforeClick: () -> Void) async -> Bool {
         guard Self.desktopUnavailableReason == nil,
               CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess() else {
             Log.launch.info("Context Voice button search requires an available screen and event posting access")
@@ -72,7 +72,7 @@ struct VoiceContextFork {
                !Task.isCancelled, !VoiceOutputTap.isChatGPTUsingMicrophone(),
                NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                windowAt(current.point)?.id == current.window {
-                return click(current)
+                return click(current, beforeClick: beforeClick)
             }
             previous = current
             try? await Task.sleep(for: .milliseconds(175))
@@ -101,7 +101,7 @@ struct VoiceContextFork {
         return Detection(window: front.id, point: point, pid: pid)
     }
 
-    private func click(_ detection: Detection) -> Bool {
+    private func click(_ detection: Detection, beforeClick: () -> Void) -> Bool {
         guard let source = CGEventSource(stateID: .hidSystemState),
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                                  mouseCursorPosition: detection.point, mouseButton: .left),
@@ -110,6 +110,7 @@ struct VoiceContextFork {
         guard Self.desktopUnavailableReason == nil,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == detection.pid,
               windowAt(detection.point)?.id == detection.window else { return false }
+        beforeClick()
         // Let WindowServer route the click to the window verified at this point.
         // A process-local event does not reliably enter Electron's mouse routing.
         for event in [down, up] {

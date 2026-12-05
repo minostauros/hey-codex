@@ -12,9 +12,9 @@ import HeyCodexKit
 /// changed, and "open setup and look at the ticks" is a better answer to a
 /// broken install than a support thread.
 ///
-/// The window floats: Hey Codex has no Dock icon, so a normal window disappears
-/// behind whatever the user was doing the moment a permission dialog takes focus,
-/// with no way back to it.
+/// The welcome and test pages float because Hey Codex has no Dock icon.
+/// The permission page uses a normal window so macOS settings and prompts can
+/// appear in front of it. The menu bar can always bring setup back.
 @MainActor
 final class SetupWindowController: NSWindowController, NSWindowDelegate {
     enum Page: Int { case welcome, permissions, test }
@@ -23,6 +23,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     private let finished: () -> Void
     private var page: Page = .welcome
     private var poll: Timer?
+    private var frameBeforePermissionHandoff: NSRect?
 
     private let heading = NSTextField(labelWithString: "")
     private let body = NSTextField(wrappingLabelWithString: "")
@@ -34,11 +35,11 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     /// Permission rows, built once and updated in place so the ticks can change
     /// while the user is looking at them.
     private let micRow = PermissionRow(title: "Microphone",
-                                       reason: "So it can hear your phrase. Audio is processed here and never leaves your Mac.")
+                                       reason: "Detects your wake phrase on this Mac. ChatGPT handles the microphone for the Voice call itself.")
     private let axRow = PermissionRow(title: "Accessibility",
-                                      reason: "So it can press the ChatGPT Voice hotkey on your behalf. That is all it does with this.")
+                                      reason: "Sends ChatGPT Voice shortcuts and operates the Voice controls on your behalf.")
     private let screenRow = PermissionRow(title: "Screen Recording (optional)",
-                                          reason: "Finds the Voice button in a forked chat.")
+                                          reason: "Captures the ChatGPT window in memory to find the Voice button in a forked chat.")
     private let permissionsStack = NSStackView()
     private var isTesting = false
     private let voiceShortcutStatus = NSTextField(wrappingLabelWithString: "")
@@ -127,14 +128,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         restartButton.action = #selector(restartToPickUpPermissions)
         permissionsStack.addArrangedSubview(restartButton)
         micRow.onAction = { [weak self] in self?.grantMicrophone() }
-        axRow.onAction = { [weak self] in
-            guard let self else { return }
-            if self.controller.accessibilityGrantIsStale {
-                self.controller.openVoiceShortcutSettings()
-            } else {
-                self.grantAccessibility()
-            }
-        }
+        axRow.onAction = { [weak self] in self?.grantAccessibility() }
         screenRow.onAction = { [weak self] in self?.grantScreenRecording() }
         root.addArrangedSubview(permissionsStack)
 
@@ -164,6 +158,12 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     // MARK: - Pages
 
     private func render() {
+        window?.level = page == .permissions ? .normal : .floating
+        if page != .permissions, let window, let frame = frameBeforePermissionHandoff {
+            frameBeforePermissionHandoff = nil
+            let restoredFrame = window.constrainFrameRect(frame, to: window.screen ?? NSScreen.main)
+            window.setFrame(restoredFrame, display: false)
+        }
         switch page {
         case .welcome:     renderWelcome()
         case .permissions: renderPermissions()
@@ -193,10 +193,10 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         // "Hey Jarvis" as the example of a custom phrase, so interpolating a
         // user's own phrase here reads as a contradiction.
         setBody("""
-            Say your launch phrase and Voice opens from anywhere.
+            Say your wake phrase to start ChatGPT Voice.
 
-            🎙  Listens for “Hey Codex” and nothing else
-            🔒  Runs offline on this Mac. No recording, no uploads, no account
+            🎙  Listens for “Hey Codex” on this Mac
+            🔒  Wake recognition stays on this Mac. ChatGPT handles the Voice call separately
             ⌨️  Activates the same Voice hotkey you would press yourself
             ✨  Want a custom phrase like “Hey Jarvis” instead? Do it in Settings
 
@@ -374,7 +374,33 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         render()
     }
 
+    private func yieldToPermissionUI() {
+        guard let window else { return }
+        // Keep the tutorial below the system UI even if macOS moves its dialog.
+        window.level = .normal
+        if let screen = window.screen ?? NSScreen.main,
+           let frame = Self.permissionWindowSideFrame(window.frame, in: screen.visibleFrame) {
+            if frameBeforePermissionHandoff == nil { frameBeforePermissionHandoff = window.frame }
+            window.setFrame(frame, display: true)
+        } else {
+            window.orderBack(nil)
+        }
+    }
+
+    static func permissionWindowSideFrame(_ window: NSRect, in visibleScreen: NSRect) -> NSRect? {
+        let margin: CGFloat = 24
+        let settingsWidth: CGFloat = 820
+        guard visibleScreen.width >= window.width + settingsWidth + 2 * margin,
+              visibleScreen.height >= window.height else { return nil }
+        var frame = window
+        frame.origin.x = window.midX <= visibleScreen.midX
+            ? visibleScreen.minX + margin : visibleScreen.maxX - window.width - margin
+        frame.origin.y = min(max(window.minY, visibleScreen.minY), visibleScreen.maxY - window.height)
+        return frame
+    }
+
     @objc private func grantMicrophone() {
+        yieldToPermissionUI()
         // Once refused, macOS never prompts again. Sending the user to the
         // Settings pane is the only route left.
         if controller.needsMicrophoneSettings {
@@ -384,19 +410,15 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         controller.requestMicrophoneAccess { [weak self] granted in
             guard let self else { return }
             if granted { self.controller.startListening() }
-            // The system dialog took focus; take it back or the window is lost.
-            NSApp.activate(ignoringOtherApps: true)
-            self.window?.makeKeyAndOrderFront(nil)
             self.refreshPermissionRows()
         }
     }
 
     @objc private func grantAccessibility() {
-        if controller.requestAccessibility() {
-            refreshPermissionRows()
-            return
+        yieldToPermissionUI()
+        if controller.accessibilityGrantIsStale || !controller.requestAccessibility() {
+            controller.openVoiceShortcutSettings()
         }
-        controller.openVoiceShortcutSettings()
         refreshPermissionRows()
     }
 
@@ -404,6 +426,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         guard !controller.hasScreenRecordingPermission else { return }
         // System Settings can quit and reopen the app without our launch arguments.
         UserDefaults.standard.set(true, forKey: Self.screenRecordingResumeKey)
+        yieldToPermissionUI()
         controller.requestScreenRecordingPermission()
         refreshPermissionRows()
     }
@@ -435,7 +458,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
                 self.heading.stringValue = "You're all set 🎉"
                 self.setBody("""
                     ChatGPT Voice should have just opened. Now try it for real: say \
-                    “\(self.controller.settings.wakePhrase)” out loud from any app.
+                    “\(self.controller.activeWakePhrase)” out loud from any app.
 
                     🔍  Look for the small icon in your menu bar. That is home now.
                     ✨  Change your phrase, tune sensitivity, or re-test from there.

@@ -13,45 +13,38 @@
 
 ---
 
-ChatGPT's desktop app opens Voice mode with a keyboard shortcut. Hey Codex sits in your menu bar, listens for a wake phrase, and presses that shortcut for you. That is the entire tool.
-
-Nothing you say is recorded. Nothing leaves your Mac. No account, no signup.
-
-ChatGPT's desktop app has to be installed, but it does not have to be running or in front. If it is closed, Hey Codex opens it in the background for you. Not having to go find the window is the point.
-
-## Personal edition
-
-Fork of [cyburke/hey-codex](https://github.com/cyburke/hey-codex). Download the Apple Silicon build from [Releases](https://github.com/minostauros/hey-codex/releases/latest), unzip it, and move the app to Applications. You can also build it locally using the commands below.
-
-In ChatGPT Settings → Voice, assign **Voice chat hotkey**, for example **Control–Option–Shift–V**. Hey Codex reads it automatically and sends it once per wake. ChatGPT chooses the conversation. The helper does not create a separate empty chat.
-
-Choose **Test Wake Phrase Without Starting Voice** in the menu to count detections. Choose **Finish Wake Phrase Test** to resume voice activation. **Test ChatGPT Voice Shortcut** tests the other half and reports when the floating panel could not be confirmed.
+Hey Codex is a macOS menu bar app that detects a wake phrase on your Mac and opens Voice in ChatGPT. Install the ChatGPT desktop app first. Hey Codex can open it in the background if it is closed.
 
 ## Setup
 
-Setup checks Microphone and Accessibility and includes an optional Screen Recording permission for finding the waveform button in a forked chat. Grant Accessibility and the app restarts itself to pick it up.
+Download the Apple Silicon build from [GitHub Releases](https://github.com/minostauros/hey-codex/releases/latest), unzip it, and move it to Applications.
 
-The **ChatGPT Voice Shortcuts** section in Hey Codex Settings shows the start and end shortcuts read from ChatGPT and explains when each is used.
+1. In ChatGPT Settings → Voice, assign **Voice chat hotkey**, for example **Control–Option–Shift–V**. Hey Codex reads it automatically. You can also assign **End Active Voice Chat** in ChatGPT’s keyboard shortcuts so Hey Codex has a dedicated way to close an active call.
+2. Open Hey Codex and allow Microphone and Accessibility. Screen Recording is optional for starting Voice from a forked chat. If macOS asks you to reopen the app after granting Screen Recording, Hey Codex returns to setup.
+3. Use **Test ChatGPT Voice Shortcut** to test the shortcut. Hey Codex confirms the launch by checking ChatGPT’s microphone activity and local Voice session history. Use **Test Wake Phrase Without Starting Voice** to count wake detections, then choose **Finish Wake Phrase Test** to resume voice activation.
 
-Everything else lives in the menu bar icon: change your phrase, adjust sensitivity, or reopen setup from **Setup & Diagnostics**.
+The **ChatGPT Voice Shortcuts** section in Hey Codex Settings shows the start and end shortcuts read from ChatGPT. Use **Setup & Diagnostics** to revisit permissions. After setup, Hey Codex starts at login. Turn it off from **Start at Login** in the menu or System Settings → General → Login Items.
 
-Once setup is done, Hey Codex starts itself when you log in, since it cannot hear you while it is not running. Turn that off from **Start at Login** in the menu, or in System Settings under General, Login Items.
+Hey Codex follows the Mac’s default microphone. Use the microphone picker in Settings to select a specific input.
 
-**Keep the display awake while Hey Codex runs** requests a macOS idle-display assertion until you turn the option off or quit the app. It is off by default. This can postpone idle display sleep and screen saver activation where macOS honors the request. Managed screen saver settings and manual lock still apply.
+## Voice options
 
-Enable **Open and maximize the Voice chat window** in Hey Codex Settings to open the newly created Voice conversation and maximize its window when one new local chat can be identified. If the chat is saved only when Voice ends, it opens then.
+- **Start Voice in a fork of a source chat** opens a new fork of the local Codex chat you choose and selects the waveform button to inherit the source chat’s context. Button detection needs Screen Recording and an unlocked desktop with an active display. If the button cannot be selected, Hey Codex tries the configured Voice hotkey. macOS can block the hotkey on the lock screen.
+- **Open and maximize the Voice chat window** opens the conversation and maximizes the main window when Hey Codex can identify the chat. A conversation saved only after the call ends is opened then.
+- **Keep audio output awake during Voice** starts at wake phrase detection. For calls started directly in ChatGPT, it starts once Hey Codex confirms the active Voice session. It stops if launch fails or when the call and any Hey Codex end sound finish.
+- **End Voice after silence** is off by default, with a configurable interval of 5 seconds. It uses system audio permission to measure both sides of the call and checks local history for a completed reply and any active work. Hey Codex tries the Stop Voice control first, then the configured **End Active Voice Chat** shortcut if the same session stays open and still meets the end conditions.
+- **Voice end sound** plays after Hey Codex requests a close and confirms the session ended. It uses the sound from the installed ChatGPT app when available. Choose **Choose WAV…** to use your own sound or **Use ChatGPT Sound** to restore the default. An existing `Voice End.wav` in the Hey Codex Application Support folder is still used.
+- **Keep the display awake while Hey Codex runs** is off by default. It requests a macOS idle-display assertion that can postpone display sleep and the screen saver. Manual lock and managed screen saver policies still apply.
 
-**Keep audio output awake during Voice** also covers manually opened floating Voice panels once panel detection has been verified. **End Voice after silence** is off by default. The silence duration is configurable and defaults to 5 seconds. It needs macOS system audio permission, measures the microphone and ChatGPT audio locally, and checks local ChatGPT history for a completed reply and any active work. If the reply cannot be verified, the call stays open. Hey Codex uses the accessible Stop Voice control or reads the **End Active Voice Chat** shortcut directly from ChatGPT desktop’s keyboard settings. Assign that shortcut in ChatGPT to enable this fallback for calls started inside a chat. A confirmed floating Voice call opened by Hey Codex can also be ended with its Voice toggle.
+If wake-triggered setup is still in progress after two seconds, Hey Codex plays one Korean voice announcement. It stops the announcement before selecting the Voice button or sending the shortcut.
 
-To inherit a conversation’s context, turn on **Start Voice in a fork of a source chat** and enter a local Codex chat link. Hey Codex opens a new fork on each wake and checks the composer for the waveform button. This needs Screen Recording permission and an unlocked desktop with an active display. If the screen is unavailable or Hey Codex cannot find the Voice button, it uses the ChatGPT Voice hotkey. The source link stays in your local settings. **Keep audio awake while ChatGPT uses the microphone** also covers inline Voice started by hand and ChatGPT dictation when the keep-alive feature is enabled.
-
-To end a Voice session, just tell ChatGPT Voice directly with anything like "Close this voice session" and it will do it. Hey Codex will notice and start listening again on its own. While an active Voice session is open, this tool stops listening, so your wake phrase does nothing.
-
-It uses whichever microphone your Mac is set to, and follows along if you change it in **System Settings → Sound**. Settings has a picker if you'd rather pin one device.
+You can also end a call with ChatGPT’s Voice controls or its end shortcut. Hey Codex resumes wake detection when the call closes.
 
 ## Your own wake phrase
 
-"Hey Codex" is just the default. Pick **Use My Own Wake Phrase**, type what you want, and say it three times.
+On macOS 26 or newer, **Use Apple SpeechTranscriber for Korean wake phrases** enables an on-device Korean recognizer. Enter a Hangul phrase such as **짱구야** in Settings. Hey Codex checks the start of each spoken phrase locally and keeps the English enrollment available when you switch back. The first use may download Apple's Korean speech model.
+
+For an English wake phrase, choose **Use My Own Wake Phrase** from the menu, type the phrase, and say it three times.
 
 One and two syllable ordinary words work best. Invented names and acronyms are hit and miss. Two or three words beats one, since single words go off when you did not mean them. Hey Codex tests your phrase before you record and tells you if it looks unlikely to work.
 
@@ -59,9 +52,10 @@ If your recordings do not clearly contain the whole phrase, Hey Codex arms a sho
 
 ## Privacy
 
-Wake-word detection runs on your Mac against a bundled offline model. No audio, no transcripts, no wake events leave it. No analytics.
-
-There is one network request in the whole app: once a day it asks GitHub whether a newer release exists. It sends nothing about you, and Settings can switch it off.
+- **Wake detection** is local. English uses the bundled sherpa-onnx model. Korean uses Apple’s on-device SpeechTranscriber. macOS can download or update Apple’s speech model. Hey Codex processes wake audio and recognition results in memory and does not send them to a server.
+- **Enrollment and settings** stay local. English enrollment clips are normally discarded after enrollment. If you explicitly enable the developer diagnostic marker, enrollment clips and a diagnostic log can be saved to disk. The configured wake phrase, selected microphone and source chat ID are stored in local settings.
+- **Voice calls** are handled by ChatGPT, including the audio you send during the call. Hey Codex reads local session and reply metadata to detect whether a call is open or an answer is complete. When automatic ending is enabled, it measures local microphone and ChatGPT audio levels. The optional context-fork feature captures the ChatGPT window in memory to locate the Voice button.
+- **Diagnostics and updates** have separate purposes. Hey Codex logs status and timing locally and uses per-run aliases such as `mic-1` for input devices. It has no analytics integration. It checks GitHub for releases on request or on a daily schedule when enabled. Turning off automatic checks leaves manual checks available.
 
 ## Known limits
 
@@ -83,7 +77,9 @@ swift test
 ./scripts/build-release.sh
 ```
 
-The bundle lands in `dist/HeyCodex.app`. [CONTRIBUTING.md](CONTRIBUTING.md) has the invariants worth not breaking.
+The bundle lands in `dist/HeyCodex.app`. See [CONTRIBUTING.md](CONTRIBUTING.md) for development and test guidance.
+
+Maintainers can run **Publish Hey Codex** manually from GitHub Actions on `main`. Enter the version from `scripts/Info.plist` as `X.Y.Z`. The workflow uses the repository’s signing secrets, builds and tests the app, and publishes a signed ZIP and SHA-256 checksum to GitHub Releases.
 
 ## Something broken?
 
@@ -91,7 +87,7 @@ The bundle lands in `dist/HeyCodex.app`. [CONTRIBUTING.md](CONTRIBUTING.md) has 
 
 ## Credit
 
-Hey Codex is a fork of **[littlemelon77/hey-claude](https://github.com/littlemelon77/hey-claude)**. The wake-word listener and the audio capture pipeline are that project's work. Hey Codex rebuilds the activation logic, the setup flow, and the interface around ChatGPT Voice.
+This edition forks [cyburke/hey-codex](https://github.com/cyburke/hey-codex), which builds on the wake-word listener and audio capture pipeline from [littlemelon77/hey-claude](https://github.com/littlemelon77/hey-claude).
 
 Wake-word detection uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) by Xiaomi Corporation, Apache-2.0, against a keyword-spotting model from its own model releases. Full third-party attribution is in [NOTICE](NOTICE).
 

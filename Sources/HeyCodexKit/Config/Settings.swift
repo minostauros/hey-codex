@@ -17,6 +17,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var promptCommandID: String            // freeform prompt fallthrough
     /// Displayed phrase that was locally enrolled into KeywordStore.
     public var wakePhrase: String
+    public var useKoreanWakePhrase: Bool
+    public var koreanWakePhrase: String
     /// Dedicated ChatGPT Voice shortcut posted by the helper after a wake.
     public var voiceShortcut: VoiceShortcut
     /// True only after the user has explicitly granted permission for Hey Codex
@@ -38,6 +40,7 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Opt-in source for a fresh contextual Voice chat on each wake.
     public var voiceContextSourceID: UUID?
     public var startVoiceFromContextFork: Bool
+    // Retained for settings compatibility. The app now gates keep-alive on a confirmed Voice session.
     public var voiceKeepAliveForChatGPTInput: Bool
     public var showVoiceChatWindow: Bool
     /// Whether Hey Codex may ask GitHub for the latest release version. This is
@@ -63,6 +66,8 @@ public struct Settings: Codable, Equatable, Sendable {
                 defaultCommandID: String = "codex-voice",
                 promptCommandID: String = "codex-voice",
                 wakePhrase: String = "Hey Codex",
+                useKoreanWakePhrase: Bool = false,
+                koreanWakePhrase: String = "짱구야",
                 voiceShortcut: VoiceShortcut = .default,
                 loginItemConfigured: Bool = false,
                 voiceShortcutSetupCompleted: Bool = false,
@@ -89,6 +94,8 @@ public struct Settings: Codable, Equatable, Sendable {
         self.defaultCommandID = defaultCommandID
         self.promptCommandID = promptCommandID
         self.wakePhrase = WakePhrase.normalize(wakePhrase) ?? "Hey Codex"
+        self.useKoreanWakePhrase = useKoreanWakePhrase
+        self.koreanWakePhrase = WakePhrase.normalizeKorean(koreanWakePhrase) ?? "짱구야"
         self.voiceShortcut = voiceShortcut
         self.loginItemConfigured = loginItemConfigured
         self.voiceShortcutSetupCompleted = voiceShortcutSetupCompleted
@@ -129,6 +136,9 @@ public struct Settings: Codable, Equatable, Sendable {
         self.promptCommandID = "codex-voice"
         self.wakePhrase = WakePhrase.normalize(try container.decodeIfPresent(String.self, forKey: .wakePhrase)
             ?? "Hey Codex") ?? "Hey Codex"
+        self.useKoreanWakePhrase = try container.decodeIfPresent(Bool.self, forKey: .useKoreanWakePhrase) ?? false
+        let koreanPhrase = try container.decodeIfPresent(String.self, forKey: .koreanWakePhrase) ?? "짱구야"
+        self.koreanWakePhrase = WakePhrase.normalizeKorean(koreanPhrase) ?? "짱구야"
         self.voiceShortcut = try container.decodeIfPresent(VoiceShortcut.self, forKey: .voiceShortcut) ?? .default
         self.loginItemConfigured = try container.decodeIfPresent(Bool.self, forKey: .loginItemConfigured)
             ?? false

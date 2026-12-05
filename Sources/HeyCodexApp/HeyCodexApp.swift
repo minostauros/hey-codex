@@ -114,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(login)
         menu.addItem(item("About Hey Codex", #selector(showAbout)))
         menu.addItem(.separator())
-        let privacy = NSMenuItem(title: "Everything you say stays on this Mac", action: nil, keyEquivalent: "")
+        let privacy = NSMenuItem(title: "Wake phrase detection runs on this Mac", action: nil, keyEquivalent: "")
         privacy.isEnabled = false
         menu.addItem(privacy)
         menu.addItem(item("Quit Hey Codex", #selector(quit)))
@@ -146,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Always name the phrase. "Listening locally" told the user nothing
         // about what to actually say.
         let title = controller.status == .listening
-            ? "Listening for “\(controller.settings.wakePhrase)”"
+            ? "Listening for “\(controller.activeWakePhrase)”"
             : controller.status.menuText
         let displayTitle = controller.wakeTestCount.map { "Wake test · detections: \($0)" } ?? title
         let state = NSMenuItem(title: displayTitle, action: nil, keyEquivalent: "")
@@ -183,10 +183,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let testTitle = controller.wakeTestCount == nil ? "Test Wake Phrase Without Starting Voice" : "Finish Wake Phrase Test"
             menu.addItem(item(testTitle, #selector(toggleWakeTest)))
         }
-        let phraseTitle = controller.hasEnrolledWakePhrase
-            ? "Wake Phrase: “\(controller.settings.wakePhrase)”…"
-            : "Use My Own Wake Phrase…"
-        menu.addItem(item(phraseTitle, #selector(enrollWakePhrase)))
+        if controller.settings.useKoreanWakePhrase {
+            menu.addItem(item("Wake Phrase: “\(controller.activeWakePhrase)”…", #selector(openSettings)))
+        } else {
+            let phraseTitle = controller.hasEnrolledWakePhrase
+                ? "Wake Phrase: “\(controller.activeWakePhrase)”…"
+                : "Use My Own Wake Phrase…"
+            menu.addItem(item(phraseTitle, #selector(enrollWakePhrase)))
+        }
         menu.addItem(item("Settings…", #selector(openSettings)))
         menu.addItem(item("Setup & Diagnostics…", #selector(openSetup)))
         menu.addItem(item("Check for Updates…", #selector(checkForUpdates)))
@@ -240,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.image = image
         }
         button.toolTip = state.isComplete
-            ? "Hey Codex - listening for “\(controller.settings.wakePhrase)”"
+            ? "Hey Codex - listening for “\(controller.activeWakePhrase)”"
             : "Hey Codex - setup not finished"
     }
 
@@ -370,12 +374,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = """
             Say a phrase, ChatGPT Voice opens. That is the whole idea.
 
-            Hey Codex listens on this Mac for one phrase and nothing else, then \
-            presses the same Voice hotkey you set up in ChatGPT. No recording, \
-            no uploads, no account.
+            Hey Codex detects your wake phrase on this Mac and opens Voice in ChatGPT. \
+            ChatGPT handles the audio after the call opens. Korean wake recognition \
+            may download Apple’s speech model on first use.
 
-            Once a day it asks GitHub whether there is a newer version, which \
-            you can switch off in Settings. It never installs anything by itself.
+            Optional GitHub update checks look for newer releases. Updates are installed manually.
 
             Free and open source under GPL-3.0, built on the excellent \
             littlemelon77/hey-claude.

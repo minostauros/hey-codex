@@ -5,12 +5,9 @@ import Foundation
 import HeyCodexKit
 import IOKit.pwr_mgt
 
-/// Owns the local wake-word listener. The production path is deliberately
-/// small: bundled Hey Codex detects locally, then posts one configured Voice
-/// shortcut. It never transcribes recordings.
-///
-/// The floating Voice panel confirms whether the shortcut opened a session.
-/// The optional window flow finds the thread created by the same shortcut.
+/// Owns the local wake listener and tracks confirmed ChatGPT Voice sessions.
+/// A call starts when ChatGPT is using the microphone and local history records
+/// an open realtime session. Window signals can help track it after that.
 @MainActor
 final class AppController {
     enum Status: Equatable {
@@ -38,19 +35,28 @@ final class AppController {
     private let trust: VoiceDetectionTrust
     private var panelWatch: Timer?
     private var idleVoiceWatch: Timer?
-    private var sawManualVoicePanel = false
-    private var voiceSessionConfirmed = false
-    private var voiceUsesMicrophoneMarker = false
     private var contextVoiceLaunched = false
-    private var chatGPTInputKeepAliveActive = false
+    private var voiceSessionConfirmed: Bool { trackedVoiceSession != nil }
     private let voiceSilence = VoiceSilenceMonitor()
     private let voiceReplyHistory = VoiceReplyHistory()
-    private var voiceHistoryThreadID: String?
-    private var voiceSessionObservedAt: Date?
+    private var trackedVoiceSession: VoiceReplyHistory.Session?
+    private enum VoiceWatchSignal: String {
+        case miniPanel, chatGPTMicrophone, mainWindowEndButton, windowTransition, briefSignalLoss, waitingForCloseRecord
+    }
+    private var voiceWatchSignal: VoiceWatchSignal?
     private var loggedWaitingForReply = false
+    private var lastVoiceSilenceReport: (blockers: [VoiceSilenceMonitor.Blocker], at: ContinuousClock.Instant)?
     private let voiceOutputTap = VoiceOutputTap()
-    private var attemptedVoiceAutoEnd = false
+    private enum VoiceAutoEndAttempt {
+        case ready, waitingForStopButton(until: ContinuousClock.Instant), finished
+    }
+    private var voiceAutoEndAttempt: VoiceAutoEndAttempt = .ready
     private let voiceAudioKeepAlive = VoiceAudioKeepAlive()
+    private let voiceEndSound = VoiceEndSound()
+    private var voiceEndSoundDeadline: ContinuousClock.Instant?
+    private let wakeSpeech = AVSpeechSynthesizer()
+    private var wakeAnnouncementTask: Task<Void, Never>?
+    private var wakeVoiceLaunchID: UUID?
     private var wakeOpenedVoice = false
     private let voicePresentation = VoiceChatPresentation()
     private struct VoiceChatSearch {
@@ -66,11 +72,11 @@ final class AppController {
     var onUpdateStatus: ((UpdateStatus) -> Void)?
     private var idleDisplayAssertion: IOPMAssertionID = 0
     private var audio: AudioCapture?
-    private var wake: WakeWordEngineHolder?
+    private var resetWakeListener: (() -> Void)?
+    private var koreanWakeStartup: Task<Void, Never>?
+    private var wakeGeneration = 0
 
-    /// How long to wait for the Voice panel after posting the shortcut. ChatGPT
-    /// shows it well inside this; the cap only bounds a launch that never lands.
-    private static let panelConfirmationTimeout: TimeInterval = 2.0
+    private static let voiceConfirmationTimeout = Duration.seconds(12)
 
     init() {
         let loaded = SettingsStore().load()
@@ -82,6 +88,10 @@ final class AppController {
 
     var isListening: Bool { audio != nil }
     var isArmed: Bool { activation.isArmed }
+    private var listeningStatus: Status {
+        if voiceSessionConfirmed { return .latched }
+        return activation.isArmed ? .listening : .activating
+    }
     /// Whether Hey Codex can actually see ChatGPT's Voice panel on this Mac.
     /// The menu uses this to avoid offering a manual recovery that only makes
     /// sense when the helper is flying blind.
@@ -124,6 +134,15 @@ final class AppController {
     /// headset that has been unplugged falls back to another device.
     private(set) var activeInputName: String?
     private var defaultInputListener: AudioObjectPropertyListenerBlock?
+    private var inputLogAliases: [String: String] = [:]
+
+    private func inputLogAlias(for uid: String?) -> String {
+        guard let uid else { return "none" }
+        if let alias = inputLogAliases[uid] { return alias }
+        let alias = "mic-\(inputLogAliases.count + 1)"
+        inputLogAliases[uid] = alias
+        return alias
+    }
 
     var chosenInputUnavailable: Bool {
         AudioInputSelection.isPreferenceUnavailable(preferredUID: settings.inputDeviceUID,
@@ -156,15 +175,18 @@ final class AppController {
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
-                let wanted = AudioCapture.systemDefaultInputUID ?? "nil"
-                let current = self.audio?.deviceUID ?? "nil"
-                Log.audio.info("default input changed: system=\(wanted, privacy: .public) current=\(current, privacy: .public) listening=\(self.isListening, privacy: .public) pinned=\(self.settings.inputDeviceUID ?? "none", privacy: .public)")
+                let wanted = AudioCapture.systemDefaultInputUID
+                let current = self.audio?.deviceUID
+                let systemAlias = self.inputLogAlias(for: wanted)
+                let currentAlias = self.inputLogAlias(for: current)
+                let pinnedAlias = self.inputLogAlias(for: self.settings.inputDeviceUID)
+                Log.audio.info("default input changed: system=\(systemAlias, privacy: .public) current=\(currentAlias, privacy: .public) listening=\(self.isListening, privacy: .public) pinned=\(pinnedAlias, privacy: .public)")
                 guard self.isListening else { return }
                 // Only meaningful when following the system default. An explicit
                 // choice should not be overridden by a system change.
                 guard self.settings.inputDeviceUID == nil else { return }
                 guard wanted != current else { return }
-                Log.audio.info("switching capture to \(wanted, privacy: .public)")
+                Log.audio.info("switching capture to \(systemAlias, privacy: .public)")
                 self.stopPipeline(maintainingVoiceSession: true)
                 self.startListening()
             }
@@ -329,49 +351,86 @@ final class AppController {
     }
 
     func startListening() {
-        guard audio == nil else { return }
+        guard audio == nil, koreanWakeStartup == nil else { return }
+        status = .starting
+        if settings.useKoreanWakePhrase {
+            guard #available(macOS 26.0, *) else {
+                status = .failed("Korean wake phrases require macOS 26 or newer.")
+                return
+            }
+            let onWake = wakeAction()
+            koreanWakeStartup = Task { @MainActor [weak self] in
+                do {
+                    let locale = try await KoreanWakeWordListener.prepare()
+                    guard let self, !Task.isCancelled else { return }
+                    self.koreanWakeStartup = nil
+                    let listener = KoreanWakeWordListener(locale: locale, phrase: self.settings.koreanWakePhrase,
+                        onWake: onWake, onError: { message in
+                            Log.audio.error("Korean wake recognition failed: \(message)")
+                        })
+                    self.resetWakeListener = { listener.reset() }
+                    try self.startMicrophone { listener.feed($0) }
+                    Log.audio.info("Korean wake listener ready (Apple SpeechTranscriber)")
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    self.failToStartListening(error)
+                }
+            }
+            return
+        }
+
         guard let modelsDirectory else {
             stopVoiceSessionTracking()
             status = .failed("The speech model is missing from this build. Reinstalling Hey Codex should fix it.")
             return
         }
-        status = .starting
         let wakeModel = modelsDirectory.appendingPathComponent("sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01")
-        let launchSettings = settings
+        do {
+            let listener = WakeWordEngineHolder(try WakeWordEngine(
+                modelDir: wakeModel,
+                keywordsFile: keywords.urlIfPresent ?? modelsDirectory.appendingPathComponent("keywords.txt"),
+                keywordsThreshold: settings.wakeKeywordsThreshold,
+                keywordsScore: settings.wakeKeywordsScore))
+            let onWake = wakeAction()
+            resetWakeListener = { listener.reset() }
+            try startMicrophone { frame in
+                if listener.feed(frame) { onWake() }
+            }
+        } catch {
+            failToStartListening(error)
+        }
+    }
+
+    private func startMicrophone(feed: @escaping @Sendable ([Float]) -> Void) throws {
         let activation = activation
         let silence = voiceSilence
-        do {
-            // An enrolled phrase wins over the bundled one. Enrollment derives
-            // its keyword from the tokens the model actually emits for this
-            // user's voice, so it is strictly better calibrated than the
-            // spelling-derived default when present.
-            let wake = WakeWordEngineHolder(try WakeWordEngine(
-                modelDir: wakeModel,
-                keywordsFile: keywords.urlIfPresent
-                    ?? modelsDirectory.appendingPathComponent("keywords.txt"),
-                keywordsThreshold: launchSettings.wakeKeywordsThreshold,
-                keywordsScore: launchSettings.wakeKeywordsScore))
-            let mic = try AudioCapture(preferredUID: launchSettings.inputDeviceUID,
-                                       onFrame: { [weak self] frame in
-                silence.observeMicrophone(frame)
-                // Only one phrase exists. Ending a Voice session is ChatGPT's
-                // own job - its panel closes itself, and the panel watch re-arms
-                // this helper when it does. A wake heard while Voice is already
-                // up is deliberately ignored rather than toggled.
-                guard activation.isArmed, wake.feed(frame), activation.beginLaunch() else { return }
-                Task { @MainActor [weak self] in self?.sendLaunchShortcut() }
-            })
-            self.wake = wake
-            self.audio = mic
-            self.activeInputName = mic.deviceName
-            Log.audio.info("capture started on \(mic.deviceName, privacy: .public) uid=\(mic.deviceUID, privacy: .public)")
-            try mic.start()
-            syncIdleVoiceWatch()
-            status = activation.isArmed ? .listening : .latched
-        } catch {
-            stopPipeline()
-            status = .failed("Could not start listening: \(error.localizedDescription)")
+        let mic = try AudioCapture(preferredUID: settings.inputDeviceUID) { frame in
+            silence.observeMicrophone(frame)
+            if activation.isArmed { feed(frame) }
         }
+        audio = mic
+        activeInputName = mic.deviceName
+        try mic.start()
+        let alias = inputLogAlias(for: mic.deviceUID)
+        Log.audio.info("capture started on \(alias, privacy: .public)")
+        syncIdleVoiceWatch()
+        status = listeningStatus
+    }
+
+    private func wakeAction() -> @Sendable () -> Void {
+        let generation = wakeGeneration
+        return { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isListening, generation == self.wakeGeneration,
+                      self.activation.beginLaunch() else { return }
+                self.sendLaunchShortcut()
+            }
+        }
+    }
+
+    private func failToStartListening(_ error: Error) {
+        stopPipeline()
+        status = .failed("Could not start listening: \(error.localizedDescription)")
     }
 
     func stopListening() { stopPipeline(); status = .stopped }
@@ -387,7 +446,7 @@ final class AppController {
     /// state from just before Voice opened - often the tail of the very "Hey
     /// Codex" that opened it. Clear it on every re-arm so a stale buffer cannot
     /// fire the moment listening resumes.
-    private func rearmWakeEngine() { wake?.reset() }
+    private func rearmWakeEngine() { resetWakeListener?() }
 
     @discardableResult
     func requestVoiceShortcutPermission() -> Bool {
@@ -402,7 +461,7 @@ final class AppController {
     func refreshVoiceShortcutPermission() -> Bool {
         guard CGPreflightPostEventAccess() else { return false }
         markVoiceShortcutSetupCompleted()
-        status = isListening ? (activation.isArmed ? .listening : .latched) : .stopped
+        status = isListening ? listeningStatus : .stopped
         return true
     }
 
@@ -422,10 +481,15 @@ final class AppController {
     }
 
     func testVoiceShortcut(completion: @escaping @MainActor @Sendable (Result<Void, LaunchFailure>) -> Void = { _ in }) {
+        if voiceSessionConfirmed {
+            completion(.success(()))
+            return
+        }
         // A test is an explicit user action, so it starts from a clean slate. It
         // used to refuse with "Voice is already active" whenever an earlier failed
         // attempt had left the latch consumed, which is precisely when someone
         // needs to run a test.
+        if wakeVoiceLaunchID != nil { stopVoiceSessionTracking() }
         activation.rearm()
         rearmWakeEngine()
         guard activation.beginLaunch() else {
@@ -446,15 +510,13 @@ final class AppController {
             }
             return
         }
-        // Already open: posting the toggle here would close Voice and read as a
-        // failed test. Report the truth instead.
-        if trust.isProven, panel.isPanelVisible() {
-            activation.completeLaunch(success: true)
-            status = .latched
-            startPanelWatch()
+        // Avoid toggling off a call already opened in ChatGPT.
+        if let session = confirmedOpenVoice(observedAt: .now) {
+            beginVoiceSession(session)
             completion(.success(()))
             return
         }
+        let launchedAt = Date.now
         postVoiceShortcut { [weak self] result in
             guard let self else { return }
             guard result.isSuccess else {
@@ -463,17 +525,15 @@ final class AppController {
                 completion(result)
                 return
             }
-            // The setup test is the natural place to learn that this machine's
-            // ChatGPT does expose a detectable Voice panel.
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let appeared = await self.waitForPanel(visible: true,
-                                                       timeout: Self.panelConfirmationTimeout)
-                self.resolveLaunch(confirmed: appeared)
-                if appeared {
+                let session = await self.waitForVoiceConfirmation(launchedAt: launchedAt)
+                guard !self.activation.isArmed else { return }
+                self.resolveLaunch(session)
+                if session != nil {
                     completion(.success(()))
                 } else {
-                    completion(.failure(.shellFailed("Hotkey sent. Voice panel could not be confirmed.")))
+                    completion(.failure(.shellFailed("Hotkey sent. ChatGPT microphone use and an active Voice session could not both be confirmed.")))
                 }
             }
         }
@@ -483,7 +543,7 @@ final class AppController {
     /// but this stays as the manual way out - it is the only recovery when panel
     /// detection is unproven and the helper is holding a latch it cannot verify.
     func endVoiceSession() {
-        guard activation.beginClose() else { return }
+        guard let sessionID = trackedVoiceSession?.id, activation.beginClose() else { return }
         if contextVoiceLaunched {
             if !panel.isPanelVisible(), !VoiceOutputTap.isChatGPTUsingMicrophone(),
                !voicePresentation.isVoiceInMainWindow {
@@ -493,7 +553,11 @@ final class AppController {
                 let pressed = voicePresentation.pressEndVoiceControl()
                     || voicePresentation.postConfiguredEndVoiceShortcut()
                 activation.completeClose(success: false)
-                if !pressed { status = .failed("Use Stop Voice in the ChatGPT chat to close this session.") }
+                if pressed {
+                    expectVoiceEndSound()
+                } else {
+                    status = .failed("Use Stop Voice in the ChatGPT chat to close this session.")
+                }
             }
             return
         }
@@ -501,16 +565,17 @@ final class AppController {
         // would *open* Voice instead. Re-arm without posting anything.
         if (trust.isProven || lastMainWindowVoiceSeen != nil),
            !panel.isPanelVisible(), !voicePresentation.isVoiceInMainWindow,
-           !(voiceUsesMicrophoneMarker && VoiceOutputTap.isChatGPTUsingMicrophone()) {
+           !VoiceOutputTap.isChatGPTUsingMicrophone() {
             activation.completeClose(success: true)
             finishVoiceSession()
             return
         }
         postVoiceShortcut { [weak self] result in
-            guard let self else { return }
-            self.activation.completeClose(success: result.isSuccess)
+            guard let self, self.trackedVoiceSession?.id == sessionID else { return }
+            self.activation.completeClose(success: false)
             if result.isSuccess {
-                self.finishVoiceSession()
+                self.expectVoiceEndSound()
+                self.status = .latched
             } else {
                 self.status = .failed(result.failureDescription)
             }
@@ -529,6 +594,33 @@ final class AppController {
         try SettingsStore().save(updated)
         settings = updated
         if isListening { stopPipeline(maintainingVoiceSession: true); startListening() }
+    }
+
+    var activeWakePhrase: String {
+        settings.useKoreanWakePhrase ? settings.koreanWakePhrase : settings.wakePhrase
+    }
+
+    func setKoreanWakePhrase(enabled: Bool, phrase: String) throws {
+        if enabled {
+            guard #available(macOS 26.0, *) else {
+                throw ValidationError("Korean wake phrases require macOS 26 or newer.")
+            }
+        }
+        guard let normalized = WakePhrase.normalizeKorean(phrase) else {
+            throw ValidationError("Enter a Korean wake phrase with at least three Hangul syllables.")
+        }
+        var updated = settings
+        updated.useKoreanWakePhrase = enabled
+        updated.koreanWakePhrase = normalized
+        guard updated != settings else { return }
+        try SettingsStore().save(updated)
+        settings = updated
+        if isListening || koreanWakeStartup != nil {
+            stopPipeline(maintainingVoiceSession: true)
+            startListening()
+        } else if isMicrophoneAuthorized {
+            startListening()
+        }
     }
 
     /// Whether the user has enrolled their own wake phrase on this Mac.
@@ -550,6 +642,7 @@ final class AppController {
         try keywords.save(lines: keywordLines)
         var updated = settings
         updated.wakePhrase = normalized
+        updated.useKoreanWakePhrase = false
         updated.wakeKeywordsThreshold = threshold
         try SettingsStore().save(updated)
         settings = updated
@@ -561,6 +654,7 @@ final class AppController {
         try keywords.removeIfPresent()
         var updated = settings
         updated.wakePhrase = "Hey Codex"
+        updated.useKoreanWakePhrase = false
         updated.wakeKeywordsThreshold = Settings.default.wakeKeywordsThreshold
         try SettingsStore().save(updated)
         settings = updated
@@ -587,9 +681,8 @@ final class AppController {
             ?? "development build"
     }
 
-    /// Ask GitHub for the latest release tag. This is the only network request
-    /// the app makes. An automatic check is skipped entirely when the user has
-    /// turned it off, so "off" means no request rather than a silent one.
+    /// Ask GitHub for the latest release tag. Turning off automatic checks
+    /// skips scheduled requests while leaving manual checks available.
     func checkForUpdates(userInitiated: Bool) {
         if !userInitiated {
             guard settings.automaticUpdateChecks,
@@ -649,13 +742,18 @@ final class AppController {
             rearmVoice()
             return
         }
+        let launchID = UUID()
+        wakeVoiceLaunchID = launchID
+        scheduleWakeAnnouncement(for: launchID)
+        syncVoiceAudioKeepAlive()
+        status = .activating
         // No running ChatGPT means no registered hot key, so the press would go
         // nowhere. Start it, then send.
         guard isChatGPTRunning else {
-            status = .activating
             ensureChatGPTRunning { [weak self] started in
-                guard let self else { return }
+                guard let self, self.wakeVoiceLaunchID == launchID else { return }
                 guard started else {
+                    self.stopVoiceSessionTracking()
                     self.activation.completeLaunch(success: false)
                     self.rearmWakeEngine()
                     self.status = .failed("ChatGPT would not start. Try opening it yourself, then test again.")
@@ -665,28 +763,43 @@ final class AppController {
             }
             return
         }
-        // The user may have opened Voice themselves with the keyboard shortcut.
-        // The shortcut is a toggle, so posting it again would close the session
-        // they just started. Hold the latch and do nothing.
-        let panelVisible = trust.isProven && panel.isPanelVisible()
-        let mainWindowHasVoice = !panelVisible && settings.showVoiceChatWindow && !settings.startVoiceFromContextFork
-            && VoiceContextFork.desktopUnavailableReason == nil && voicePresentation.isVoiceInMainWindow
-        if panelVisible || mainWindowHasVoice {
-            if mainWindowHasVoice { lastMainWindowVoiceSeen = .now }
-            activation.completeLaunch(success: true)
-            status = .latched
-            startPanelWatch()
+        // A start shortcut is a toggle. Reuse a verified call already running.
+        if let session = confirmedOpenVoice(observedAt: .now) {
+            beginVoiceSession(session)
             return
         }
         startWakeVoiceChat()
     }
 
+    private func scheduleWakeAnnouncement(for launchID: UUID) {
+        let deadline = ContinuousClock.now + .seconds(2)
+        wakeAnnouncementTask = Task { @MainActor [weak self] in
+            try? await ContinuousClock().sleep(until: deadline)
+            guard let self, !Task.isCancelled, self.wakeVoiceLaunchID == launchID else { return }
+            self.wakeAnnouncementTask = nil
+            guard !VoiceOutputTap.isChatGPTUsingMicrophone() else { return }
+            guard let voice = AVSpeechSynthesisVoice(language: "ko-KR") else {
+                Log.audio.error("Korean speech voice is unavailable for the wake announcement")
+                return
+            }
+            let prompt = AVSpeechUtterance(string: "잠시만요, 음성 대화를 준비하고 있어요")
+            prompt.voice = voice
+            self.wakeSpeech.speak(prompt)
+            Log.launch.notice("Requested the delayed wake announcement")
+        }
+    }
+
+    private func stopWakeAnnouncement() {
+        wakeAnnouncementTask?.cancel()
+        wakeAnnouncementTask = nil
+        wakeSpeech.stopSpeaking(at: .immediate)
+    }
+
     private func startWakeVoiceChat() {
-        guard isListening, !activation.isArmed else { return }
+        guard wakeVoiceLaunchID != nil, !activation.isArmed else { return }
         voicePresentationTask?.cancel()
         voicePresentationTask = nil
         wakeOpenedVoice = true
-        syncVoiceAudioKeepAlive()
         if settings.startVoiceFromContextFork {
             startWakeVoiceFromContext()
             return
@@ -744,7 +857,9 @@ final class AppController {
             try? await Task.sleep(for: .milliseconds(650))
             guard !Task.isCancelled else { return }
             guard !Task.isCancelled, self.settings.startVoiceFromContextFork else { return }
-            guard await VoiceContextFork().pressVoiceButton(), !Task.isCancelled else {
+            let launchedAt = Date.now
+            guard await VoiceContextFork().pressVoiceButton(beforeClick: self.stopWakeAnnouncement),
+                  !Task.isCancelled else {
                 if !Task.isCancelled {
                     self.startVoiceWithFallbackHotkey(reason: VoiceContextFork.desktopUnavailableReason
                                                      ?? "The Voice button was not found or could not be pressed")
@@ -752,39 +867,29 @@ final class AppController {
                 return
             }
             Log.launch.info("Pressed the waveform Voice button in the context fork")
-            let deadline = ContinuousClock.now + .seconds(5)
-            while !Task.isCancelled, ContinuousClock.now < deadline {
-                let visiblePanel = self.panel.isPanelVisible()
-                let usingMic = VoiceOutputTap.isChatGPTUsingMicrophone()
-                if usingMic || self.voicePresentation.isVoiceInMainWindow || visiblePanel {
-                    self.voicePresentationTask = nil
-                    self.contextVoiceLaunched = true
-                    self.voiceHistoryThreadID = child
-                    self.voiceUsesMicrophoneMarker = usingMic
-                    if !visiblePanel { self.lastMainWindowVoiceSeen = .now }
-                    if visiblePanel, self.trust.observedPanel() { self.persistDetectionProven(true) }
-                    self.activation.completeLaunch(success: true)
-                    self.status = .latched
-                    Log.launch.info("Context fork Voice confirmed; ChatGPT microphone active: \(usingMic)")
-                    self.startPanelWatch()
-                    if self.settings.showVoiceChatWindow, VoiceContextFork.desktopUnavailableReason == nil {
-                        _ = self.voicePresentation.maximizeMainWindow()
-                    }
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(150))
+            let session = await self.waitForVoiceConfirmation(launchedAt: launchedAt, threadID: child)
+            guard !Task.isCancelled else { return }
+            guard let session else {
+                self.failContextVoice("The Voice button was pressed, but microphone use and an active Voice session could not both be confirmed.")
+                return
             }
-            if !Task.isCancelled { self.failContextVoice("The Voice button was pressed, but the call could not be confirmed.") }
+            self.voicePresentationTask = nil
+            self.contextVoiceLaunched = true
+            self.beginVoiceSession(session)
+            if self.settings.showVoiceChatWindow, VoiceContextFork.desktopUnavailableReason == nil {
+                _ = self.voicePresentation.maximizeMainWindow()
+            }
         }
     }
 
     private func startVoiceWithFallbackHotkey(reason: String) {
-        guard isListening, !activation.isArmed else { return }
+        guard wakeVoiceLaunchID != nil, !activation.isArmed else { return }
         voicePresentationTask = nil
         // The start hotkey is a toggle. A call that appeared while the fork
         // loaded or while the button search ran must be left alone.
-        if panel.isPanelVisible() {
-            resolveLaunch(confirmed: true)
+        if let session = confirmedOpenVoice(observedAt: .now) {
+            wakeOpenedVoice = false
+            beginVoiceSession(session)
             return
         }
         guard !VoiceOutputTap.isChatGPTUsingMicrophone() else {
@@ -792,7 +897,7 @@ final class AppController {
             return
         }
         Log.launch.info("Starting Voice with the ChatGPT hotkey: \(reason, privacy: .public)")
-        postAndConfirmLaunch(confirmUsingMicrophone: true)
+        postAndConfirmLaunch()
     }
 
     private func failContextVoice(_ message: String) {
@@ -803,11 +908,17 @@ final class AppController {
         Log.launch.info("Context fork Voice did not start: \(message)")
     }
 
-    private func postAndConfirmLaunch(baseline: Set<String>? = nil, executable: URL? = nil,
-                                      confirmUsingMicrophone: Bool = false) {
+    private func postAndConfirmLaunch(baseline: Set<String>? = nil, executable: URL? = nil) {
+        guard let launchID = wakeVoiceLaunchID, !activation.isArmed else { return }
         let launchedAt = Date()
+        if let session = confirmedOpenVoice(observedAt: launchedAt) {
+            wakeOpenedVoice = false
+            beginVoiceSession(session)
+            return
+        }
+        stopWakeAnnouncement()
         postVoiceShortcut { [weak self] result in
-            guard let self else { return }
+            guard let self, self.wakeVoiceLaunchID == launchID else { return }
             guard result.isSuccess else {
                 self.stopVoiceSessionTracking()
                 self.activation.completeLaunch(success: false)
@@ -817,11 +928,10 @@ final class AppController {
             }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let confirmation = await self.waitForShortcutLaunch(confirmUsingMicrophone: confirmUsingMicrophone)
-                guard !self.activation.isArmed, self.isListening else { return }
-                let appeared = confirmation == .panel
-                self.resolveLaunch(confirmed: confirmation != nil, confirmedByMicrophone: confirmation == .microphone)
-                if appeared, self.wakeOpenedVoice, self.settings.showVoiceChatWindow,
+                let session = await self.waitForVoiceConfirmation(launchedAt: launchedAt)
+                guard self.wakeVoiceLaunchID == launchID, !self.activation.isArmed else { return }
+                self.resolveLaunch(session)
+                if session != nil, self.wakeOpenedVoice, self.settings.showVoiceChatWindow,
                    let baseline, let executable {
                     let search = VoiceChatSearch(executable: executable, baseline: baseline, launchedAt: launchedAt)
                     self.pendingVoiceChat = search
@@ -831,90 +941,43 @@ final class AppController {
         }
     }
 
-    /// Decides what a launch *meant*. Posting the shortcut only proves macOS
-    /// accepted an event; it never proves Voice started. This is the one place
-    /// that difference is resolved.
-    private func resolveLaunch(confirmed: Bool, confirmedByMicrophone: Bool = false) {
-        if confirmed {
-            if confirmedByMicrophone {
-                voiceUsesMicrophoneMarker = true
-                lastMainWindowVoiceSeen = .now
-                Log.launch.info("Voice hotkey launch confirmed by ChatGPT microphone activity")
-            } else if trust.observedPanel() {
-                persistDetectionProven(true)
-            }
-            activation.completeLaunch(success: true)
-            status = .latched
-            startPanelWatch()
+    private func resolveLaunch(_ session: VoiceReplyHistory.Session?) {
+        if let session {
+            beginVoiceSession(session)
             return
         }
-        // An unconfirmed launch cannot be watched for closure. Stop the tone.
         stopVoiceSessionTracking()
-        // If ChatGPT is running and its windows are enumerable, a missing panel is
-        // real evidence even on a first attempt, and latching would strand the
-        // user believing a session is open. Only an unproven detector with no
-        // running ChatGPT justifies assuming the post landed.
-        if isChatGPTRunning {
-            activation.completeLaunch(success: false)
-            rearmWakeEngine()
-            status = .failed("Voice did not open. Check the Voice chat hotkey in ChatGPT Settings, then try again.")
-            return
-        }
-        guard trust.isProven else {
-            activation.completeLaunch(success: true)
-            status = .latched
-            return
-        }
-        // A detector that worked and now keeps missing is more likely stale than
-        // right. Give up the signal rather than block the user with it.
-        if trust.launchWentUnconfirmed() {
-            persistDetectionProven(false)
-            activation.completeLaunch(success: true)
-            status = .latched
-            return
-        }
         activation.completeLaunch(success: false)
         rearmWakeEngine()
-        status = .failed("Voice did not open. Check the Voice chat hotkey in ChatGPT Settings, then try again.")
+        status = .failed("Voice could not be confirmed. Check the Voice chat hotkey and microphone in ChatGPT.")
     }
 
-    private enum ShortcutLaunchConfirmation {
-        case panel, microphone
+    private func confirmedOpenVoice(observedAt: Date, threadID: String? = nil) -> VoiceReplyHistory.Session? {
+        guard VoiceOutputTap.isChatGPTUsingMicrophone() else { return nil }
+        return voiceReplyHistory.session(observedAt: observedAt, threadID: threadID, openOnly: true)
     }
 
-    private func waitForShortcutLaunch(confirmUsingMicrophone: Bool) async -> ShortcutLaunchConfirmation? {
-        let timeout = confirmUsingMicrophone ? 4 : Self.panelConfirmationTimeout
-        let deadline = ContinuousClock.now + .milliseconds(Int(timeout * 1_000))
-        while !Task.isCancelled, !activation.isArmed, isListening, ContinuousClock.now < deadline {
-            if panel.isPanelVisible() { return .panel }
-            if confirmUsingMicrophone, VoiceOutputTap.isChatGPTUsingMicrophone() { return .microphone }
-            try? await Task.sleep(for: .milliseconds(120))
+    private func waitForVoiceConfirmation(launchedAt: Date, threadID: String? = nil) async -> VoiceReplyHistory.Session? {
+        let deadline = ContinuousClock.now + Self.voiceConfirmationTimeout
+        while !Task.isCancelled, !activation.isArmed, ContinuousClock.now < deadline {
+            if let session = confirmedOpenVoice(observedAt: launchedAt, threadID: threadID) { return session }
+            try? await Task.sleep(for: .milliseconds(250))
         }
         return nil
     }
 
-    /// Polls for the panel to reach `visible`. Returns false on timeout.
-    private func waitForPanel(visible: Bool, timeout: TimeInterval) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if panel.isPanelVisible() == visible { return true }
-            try? await Task.sleep(for: .milliseconds(120))
-        }
-        return panel.isPanelVisible() == visible
-    }
-
-    /// Watches for Voice ending by any means - the keyboard shortcut, clicking
-    /// away, or ChatGPT closing it - and re-arms the wake phrase. Without this
-    /// the helper stays latched with no spoken way out, which is exactly the
-    /// state where "Hey Codex" appears to do nothing.
-    private func startPanelWatch() {
-        guard trust.isProven || lastMainWindowVoiceSeen != nil else { return }
-        if !voiceSessionConfirmed {
-            voiceSessionConfirmed = true
-            voiceSessionObservedAt = .now
-            syncVoiceAudioKeepAlive()
-            syncVoiceAutoEnd()
-        }
+    private func beginVoiceSession(_ session: VoiceReplyHistory.Session) {
+        stopWakeAnnouncement()
+        trackedVoiceSession = session
+        wakeVoiceLaunchID = nil
+        let panelVisible = panel.isPanelVisible()
+        if panelVisible, trust.observedPanel() { persistDetectionProven(true) }
+        if !panelVisible { lastMainWindowVoiceSeen = .now }
+        activation.completeLaunch(success: true)
+        status = .latched
+        Log.launch.notice("Voice confirmed: ChatGPT is using the microphone and local history has an open session")
+        syncVoiceAudioKeepAlive()
+        syncVoiceAutoEnd()
         panelWatch?.invalidate()
         panelWatch = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.panelWatchTick() }
@@ -922,37 +985,66 @@ final class AppController {
     }
 
     private func panelWatchTick() {
-        guard isListening, !activation.isArmed, trust.isProven || lastMainWindowVoiceSeen != nil else {
+        guard !activation.isArmed, let trackedVoiceSession else {
             stopVoiceSessionTracking()
             return
         }
-        if let handoff = voiceWindowHandoffUntil, ContinuousClock.now < handoff { return }
+        if voiceReplyHistory.session(observedAt: trackedVoiceSession.startedAt, matching: trackedVoiceSession)?.isClosed == true {
+            let lastSignal = voiceWatchSignal?.rawValue ?? "none"
+            Log.launch.notice("Voice watch ended: session closed in history; previousSignal=\(lastSignal, privacy: .public)")
+            if isAwaitingVoiceEndSound {
+                voiceEndSound.play { [weak self] in self?.syncVoiceAudioKeepAlive() }
+            }
+            finishVoiceSession()
+            return
+        }
+        if let handoff = voiceWindowHandoffUntil, ContinuousClock.now < handoff {
+            recordVoiceWatchSignal(.windowTransition)
+            return
+        }
         if panel.isPanelVisible() {
+            recordVoiceWatchSignal(.miniPanel)
             checkVoiceAutoEnd(panelVisible: true)
             return
         }
-        if voiceUsesMicrophoneMarker, VoiceOutputTap.isChatGPTUsingMicrophone() {
+        if VoiceOutputTap.isChatGPTUsingMicrophone() {
+            recordVoiceWatchSignal(.chatGPTMicrophone)
             lastMainWindowVoiceSeen = .now
             checkVoiceAutoEnd(panelVisible: false)
             return
         }
         if voiceWindowHandoffUntil != nil || lastMainWindowVoiceSeen != nil {
             if voicePresentation.isVoiceInMainWindow {
+                recordVoiceWatchSignal(.mainWindowEndButton)
                 lastMainWindowVoiceSeen = .now
                 checkVoiceAutoEnd(panelVisible: false)
                 return
             }
             // The composer can be rebuilt briefly while the window changes.
-            if let lastSeen = lastMainWindowVoiceSeen, lastSeen.duration(to: .now) < .seconds(2) { return }
+            if let lastSeen = lastMainWindowVoiceSeen, lastSeen.duration(to: .now) < .seconds(2) {
+                recordVoiceWatchSignal(.briefSignalLoss)
+                return
+            }
         }
+        if isAwaitingVoiceEndSound {
+            recordVoiceWatchSignal(.waitingForCloseRecord)
+            return
+        }
+        let lastSignal = voiceWatchSignal?.rawValue ?? "none"
+        Log.launch.notice("Voice watch ended: open signal disappeared; previousSignal=\(lastSignal, privacy: .public)")
         finishVoiceSession()
     }
 
+    private func recordVoiceWatchSignal(_ signal: VoiceWatchSignal) {
+        guard voiceWatchSignal != signal else { return }
+        voiceWatchSignal = signal
+        Log.launch.notice("Voice watch signal: \(signal.rawValue, privacy: .public)")
+    }
+
     private func syncIdleVoiceWatch() {
-        guard isListening, settings.voiceAudioKeepAliveEnabled || settings.voiceAutoEndEnabled else {
+        guard isListening else {
             idleVoiceWatch?.invalidate()
             idleVoiceWatch = nil
-            sawManualVoicePanel = false
             return
         }
         guard idleVoiceWatch == nil else { return }
@@ -962,35 +1054,21 @@ final class AppController {
     }
 
     private func checkForManualVoiceSession() {
-        let usingMic = settings.voiceAudioKeepAliveEnabled && settings.voiceKeepAliveForChatGPTInput
-            && VoiceOutputTap.isChatGPTUsingMicrophone()
-        if chatGPTInputKeepAliveActive != usingMic {
-            chatGPTInputKeepAliveActive = usingMic
-            syncVoiceAudioKeepAlive()
-            Log.audio.info("ChatGPT microphone keep-alive active: \(usingMic)")
-        }
-        guard isListening, activation.isArmed, wakeTestCount == nil else {
-            sawManualVoicePanel = false
-            return
-        }
-        let visible = trust.isProven && panel.isPanelVisible()
-        let previouslyVisible = sawManualVoicePanel
-        sawManualVoicePanel = visible
-        let inMainWindow = !visible && voicePresentation.isChatGPTFrontmost && voicePresentation.isVoiceInMainWindow
-        guard inMainWindow || (visible && previouslyVisible), activation.beginLaunch() else { return }
+        if wakeSpeech.isSpeaking, VoiceOutputTap.isChatGPTUsingMicrophone() { stopWakeAnnouncement() }
+        guard isListening, activation.isArmed, wakeTestCount == nil,
+              let session = confirmedOpenVoice(observedAt: .now), activation.beginLaunch() else { return }
         voicePresentationTask?.cancel()
         voicePresentationTask = nil
-        if inMainWindow { lastMainWindowVoiceSeen = .now }
-        status = .latched
-        Log.launch.info("Detected a Voice chat opened outside Hey Codex")
-        startPanelWatch()
+        Log.launch.notice("Detected a Voice chat opened outside Hey Codex")
+        beginVoiceSession(session)
     }
 
     private func syncVoiceAutoEnd() {
         let enabled = settings.voiceAutoEndEnabled && voiceSessionConfirmed
         voiceSilence.reset(enabled: enabled)
-        attemptedVoiceAutoEnd = false
+        voiceAutoEndAttempt = .ready
         loggedWaitingForReply = false
+        lastVoiceSilenceReport = nil
         if enabled {
             voiceOutputTap.startIfAvailable(monitor: voiceSilence)
         } else {
@@ -999,11 +1077,26 @@ final class AppController {
     }
 
     private func checkVoiceAutoEnd(panelVisible: Bool) {
-        guard settings.voiceAutoEndEnabled, voiceSessionConfirmed, !attemptedVoiceAutoEnd else { return }
+        guard settings.voiceAutoEndEnabled, let trackedVoiceSession else { return }
+        let retryingAfterButton: Bool
+        switch voiceAutoEndAttempt {
+        case .finished:
+            return
+        case .ready:
+            retryingAfterButton = false
+        case .waitingForStopButton(let deadline):
+            guard ContinuousClock.now >= deadline else { return }
+            retryingAfterButton = true
+        }
         voiceOutputTap.startIfAvailable(monitor: voiceSilence)
         let seconds = settings.voiceAutoEndSilenceSeconds
-        guard voiceSilence.shouldEnd(after: .seconds(seconds)), let voiceSessionObservedAt else { return }
-        guard voiceReplyHistory.hasFinishedReply(threadID: voiceHistoryThreadID,
+        let voiceSessionObservedAt = trackedVoiceSession.startedAt
+        let assessment = voiceSilence.assess(after: .seconds(seconds))
+        guard assessment.canEnd else {
+            logVoiceSilenceBlockers(assessment, sessionObservedAt: voiceSessionObservedAt, silenceSeconds: seconds)
+            return
+        }
+        guard voiceReplyHistory.hasFinishedReply(threadID: trackedVoiceSession.threadID,
                                                  sessionObservedAt: voiceSessionObservedAt,
                                                  silenceSeconds: seconds) else {
             if !loggedWaitingForReply {
@@ -1013,23 +1106,72 @@ final class AppController {
             return
         }
         // A new utterance may have arrived while reading the history snapshot.
-        guard voiceSilence.shouldEnd(after: .seconds(seconds)) else { return }
-        attemptedVoiceAutoEnd = true
-        if voicePresentation.pressEndVoiceControl() {
-            Log.launch.info("Pressed Stop Voice after \(seconds) seconds of measured silence")
-        } else if voicePresentation.postConfiguredEndVoiceShortcut() {
-            Log.launch.info("Sent ChatGPT End Active Voice Chat shortcut after \(seconds) seconds of measured silence")
+        let latest = voiceSilence.assess(after: .seconds(seconds))
+        guard latest.canEnd else {
+            logVoiceSilenceBlockers(latest, sessionObservedAt: voiceSessionObservedAt, silenceSeconds: seconds)
+            return
+        }
+        if !retryingAfterButton, voicePresentation.pressEndVoiceControl() {
+            expectVoiceEndSound()
+            voiceAutoEndAttempt = .waitingForStopButton(until: .now + .seconds(2))
+            Log.launch.notice("Requested Stop Voice after \(seconds) seconds of measured silence; waiting for session closure")
+            return
+        }
+        if retryingAfterButton {
+            // The accessibility action can succeed without ending the call.
+            // Only send the fallback if the exact session is still open.
+            guard voiceReplyHistory.session(observedAt: trackedVoiceSession.startedAt,
+                                            matching: trackedVoiceSession)?.isClosed == false else { return }
+        }
+        voiceAutoEndAttempt = .finished
+        if voicePresentation.postConfiguredEndVoiceShortcut() {
+            expectVoiceEndSound()
+            if retryingAfterButton {
+                Log.launch.notice("Stop Voice left the session open; sent the configured End Active Voice Chat shortcut")
+            } else {
+                Log.launch.notice("Sent ChatGPT End Active Voice Chat shortcut after \(seconds) seconds of measured silence")
+            }
+        } else if retryingAfterButton {
+            Log.launch.notice("Stop Voice left the session open; the configured End Active Voice Chat shortcut could not be sent")
         } else if panelVisible, wakeOpenedVoice, !contextVoiceLaunched, trust.isProven, panel.isPanelVisible() {
             // This is the same confirmed panel we opened with the toggle. Do
             // not reuse the toggle for externally opened or inline sessions.
             postVoiceShortcut { [weak self] result in
-                guard let self, self.voiceSessionConfirmed else { return }
+                guard let self, self.trackedVoiceSession?.id == trackedVoiceSession.id else { return }
                 self.status = .latched
-                if result.isSuccess { Log.launch.info("Sent Voice close after \(seconds) seconds of measured silence") }
+                if result.isSuccess {
+                    self.expectVoiceEndSound()
+                    Log.launch.info("Sent Voice close after \(seconds) seconds of measured silence")
+                }
             }
         } else {
             Log.launch.info("\(seconds) seconds of silence detected; no Stop Voice control or usable End Active Voice Chat shortcut was available")
         }
+    }
+
+    private var isAwaitingVoiceEndSound: Bool {
+        guard let voiceEndSoundDeadline else { return false }
+        return ContinuousClock.now < voiceEndSoundDeadline
+    }
+
+    private func expectVoiceEndSound() {
+        voiceEndSoundDeadline = .now + .seconds(8)
+    }
+
+    private func logVoiceSilenceBlockers(_ assessment: VoiceSilenceMonitor.Assessment,
+                                         sessionObservedAt: Date, silenceSeconds: Int) {
+        guard Date.now.timeIntervalSince(sessionObservedAt) >= Double(silenceSeconds) else { return }
+        let now = ContinuousClock.now
+        if let previous = lastVoiceSilenceReport {
+            let interval = previous.blockers == assessment.blockers ? 30 : 5
+            guard previous.at.duration(to: now) >= .seconds(interval) else { return }
+        }
+        lastVoiceSilenceReport = (assessment.blockers, now)
+        let replyConfirmed = voiceReplyHistory.hasFinishedReply(threadID: trackedVoiceSession?.threadID,
+                                                                sessionObservedAt: sessionObservedAt,
+                                                                silenceSeconds: silenceSeconds)
+        let reasons = assessment.blockers.map(\.rawValue).joined(separator: ", ")
+        Log.launch.notice("Voice auto-end waiting for \(silenceSeconds)s of silence: \(reasons, privacy: .public); \(assessment.timingDescription, privacy: .public); completedReplyConfirmed=\(replyConfirmed)")
     }
 
     private func finishVoiceSession() {
@@ -1090,6 +1232,8 @@ final class AppController {
     }
 
     private func stopVoiceSessionTracking() {
+        stopWakeAnnouncement()
+        wakeVoiceLaunchID = nil
         voicePresentationTask?.cancel()
         voicePresentationTask = nil
         pendingVoiceChat = nil
@@ -1098,12 +1242,10 @@ final class AppController {
         panelWatch?.invalidate()
         panelWatch = nil
         wakeOpenedVoice = false
-        voiceSessionConfirmed = false
-        voiceSessionObservedAt = nil
-        voiceHistoryThreadID = nil
-        voiceUsesMicrophoneMarker = false
+        trackedVoiceSession = nil
+        voiceEndSoundDeadline = nil
+        voiceWatchSignal = nil
         contextVoiceLaunched = false
-        sawManualVoicePanel = false
         syncVoiceAutoEnd()
         syncVoiceAudioKeepAlive()
     }
@@ -1168,22 +1310,11 @@ final class AppController {
         if cancelPendingFork { rearmVoice() }
     }
 
-    func setChatGPTMicKeepAlive(_ enabled: Bool) throws {
-        var updated = settings
-        updated.voiceKeepAliveForChatGPTInput = enabled
-        try SettingsStore().save(updated)
-        settings = updated
-        if !enabled { chatGPTInputKeepAliveActive = false }
-        syncIdleVoiceWatch()
-        syncVoiceAudioKeepAlive()
-    }
-
     func setVoiceAudioKeepAlive(_ enabled: Bool) throws {
         var updated = settings
         updated.voiceAudioKeepAliveEnabled = enabled
         try SettingsStore().save(updated)
         settings = updated
-        syncIdleVoiceWatch()
         syncVoiceAudioKeepAlive()
     }
 
@@ -1197,15 +1328,12 @@ final class AppController {
         updated.voiceAutoEndSilenceSeconds = duration
         try SettingsStore().save(updated)
         settings = updated
-        if changedEnabled {
-            syncIdleVoiceWatch()
-            syncVoiceAutoEnd()
-        }
+        if changedEnabled { syncVoiceAutoEnd() }
     }
 
     private func syncVoiceAudioKeepAlive() {
         guard settings.voiceAudioKeepAliveEnabled,
-              wakeOpenedVoice || voiceSessionConfirmed || chatGPTInputKeepAliveActive else {
+              wakeVoiceLaunchID != nil || voiceSessionConfirmed || voiceEndSound.isPlaying else {
             voiceAudioKeepAlive.stop()
             return
         }
@@ -1237,13 +1365,13 @@ final class AppController {
 
     private func stopPipeline(maintainingVoiceSession: Bool = false) {
         if !maintainingVoiceSession { stopVoiceSessionTracking() }
+        wakeGeneration += 1
+        koreanWakeStartup?.cancel()
+        koreanWakeStartup = nil
         audio?.stop()
         audio = nil
-        wake = nil
-        if !maintainingVoiceSession {
-            chatGPTInputKeepAliveActive = false
-            syncVoiceAudioKeepAlive()
-        }
+        resetWakeListener?()
+        resetWakeListener = nil
         syncIdleVoiceWatch()
     }
 

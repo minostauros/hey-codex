@@ -21,6 +21,27 @@ public enum WakePhrase: Equatable, Sendable {
         return normalized
     }
 
+    public static func normalizeKorean(_ value: String) -> String? {
+        guard let phrase = normalize(value.precomposedStringWithCanonicalMapping) else { return nil }
+        let syllables = phrase.unicodeScalars.filter { $0 != " " }
+        guard syllables.count >= 3, syllables.allSatisfy({ (0xAC00...0xD7A3).contains($0.value) })
+        else { return nil }
+        return phrase
+    }
+
+    public static func matchesKoreanPrefix(_ phrase: String, in transcript: String) -> Bool {
+        let key = phrase.replacingOccurrences(of: " ", with: "")
+        guard !key.isEmpty else { return false }
+        var prefix = ""
+        for word in transcript.precomposedStringWithCanonicalMapping.split(
+            whereSeparator: { $0.isWhitespace || $0.isPunctuation }
+        ) {
+            prefix += word
+            if prefix.count >= key.count { return prefix == key }
+        }
+        return false
+    }
+
     public static func isRecommended(_ phrase: String) -> Bool {
         phrase.split(whereSeparator: { $0.isWhitespace }).count >= 2
     }
